@@ -37,13 +37,19 @@ builder.Services.AddHostedService<App.Api.Workers.AgendadorFixoWorker>();
 
 var app = builder.Build();
 
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.Migrate();
+}
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.UseHttpsRedirection();
 }
 
 app.UseExceptionHandler();
-app.UseHttpsRedirection();
 app.UseStaticFiles();
 app.UseCors("WebClient");
 app.MapControllers();
