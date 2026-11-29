@@ -4,24 +4,29 @@
     ViewData["Title"] = "Agendar";
 }
 
+@section Styles
+{
+    <link rel="stylesheet" href="~/lib/flatpickr/dist/flatpickr.min.css" />
+}
+
 <section class="agendamento-container">
     <div class="section-head">
         <span class="section-tag">Agendar</span>
         <h1>Reserve seu horário</h1>
-        <p>Preencha seus dados, escolha o serviço e o horário. Sem cadastro obrigatório para agendar.</p>
+        <p>Preencha seus dados, escolha o serviço, o profissional e o horário. Sem cadastro obrigatório para agendar.</p>
     </div>
 
     <form id="agendamentoForm" class="agendamento-form glass-card">
         <fieldset class="mb-4 form-step">
             <legend>1. Seus dados</legend>
             <div class="row g-3">
-                <div class="col-md-6">
+                <div class="col-12 col-md-6">
                     <label class="form-label" for="nomeCliente">Nome</label>
-                    <input id="nomeCliente" name="nomeCliente" class="form-control" required maxlength="100" placeholder="Seu nome" />
+                    <input id="nomeCliente" name="nomeCliente" class="form-control" autocomplete="name" required maxlength="100" placeholder="Seu nome" />
                 </div>
-                <div class="col-md-6">
-                    <label class="form-label" for="numeroTelefoneCliente">Telefone</label>
-                    <input id="numeroTelefoneCliente" name="numeroTelefoneCliente" class="form-control" required maxlength="20" placeholder="(55) 99999-9999" />
+                <div class="col-12 col-md-6">
+                    <label class="form-label" for="numeroTelefoneCliente">Telefone (WhatsApp)</label>
+                    <input id="numeroTelefoneCliente" name="numeroTelefoneCliente" class="form-control" autocomplete="tel" required maxlength="20" placeholder="(55) 99999-9999" />
                 </div>
             </div>
         </fieldset>
@@ -29,45 +34,52 @@
         <fieldset class="mb-4 form-step">
             <legend>2. Serviço</legend>
             <div id="servicosContainer" class="servicos-grid">
-                <p class="text-muted">Carregando serviços...</p>
+                <p class="text-muted mb-0">Carregando serviços...</p>
+            </div>
+        </fieldset>
+
+        <fieldset class="mb-4 form-step">
+            <legend>3. Profissional</legend>
+            <div id="funcionariosContainer" class="servicos-grid">
+                <p class="text-muted mb-0">Carregando profissionais...</p>
             </div>
         </fieldset>
 
         <div class="row g-3 mb-4">
-            <div class="col-md-6">
+            <div class="col-12 col-md-6">
                 <fieldset class="h-100 form-step">
-                    <legend>3. Dia pretendido</legend>
-                    <input type="text" id="dataAgendamentoExibicao" class="form-control mb-3" readonly />
+                    <legend>4. Dia pretendido</legend>
+                    <input type="text" id="dataAgendamentoExibicao" class="form-control mb-3 text-center fw-medium" readonly aria-label="Data selecionada" />
                     <div id="calendarioAgendamento" class="calendar-inline"></div>
                     <input type="hidden" id="dataAgendamento" name="dataAgendamento" required />
                 </fieldset>
             </div>
-            <div class="col-md-6">
+            <div class="col-12 col-md-6">
                 <fieldset class="h-100 form-step">
-                    <legend>4. Horários disponíveis</legend>
+                    <legend>5. Horários disponíveis</legend>
                     <div id="horariosContainer" class="horarios-grid">
-                        <p class="text-muted">Selecione serviço e data para exibir horários.</p>
+                        <p class="text-muted mb-0">Selecione serviço, profissional e data para exibir horários.</p>
                     </div>
                 </fieldset>
             </div>
         </div>
 
         <fieldset class="mb-4 form-step">
-            <legend>5. Observação (opcional)</legend>
+            <legend>6. Observação (opcional)</legend>
             <textarea id="observacao" name="observacao" class="form-control" rows="3" maxlength="500" placeholder="Ex.: degradê na lateral, barba aparada..."></textarea>
         </fieldset>
 
         <input type="hidden" id="horarioSelecionado" name="horarioSelecionado" required />
 
-        <button type="submit" class="btn btn-primary">Enviar solicitação</button>
-        <p id="mensagemAgendamento" class="mt-3 mb-0"></p>
+        <div class="d-grid d-sm-flex justify-content-sm-end">
+            <button type="submit" id="btnConfirmarAgendamento" class="btn btn-primary btn-lg px-4">Enviar solicitação</button>
+        </div>
     </form>
 </section>
 
 @section Scripts
 {
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/dark.css" />
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-    <script src="https://npmcdn.com/flatpickr/dist/l10n/pt.js"></script>
+    <script src="~/lib/flatpickr/dist/flatpickr.min.js"></script>
+    <script src="~/lib/flatpickr/dist/l10n/pt.js"></script>
     <script src="~/js/pages/agendar.js" asp-append-version="true"></script>
 }

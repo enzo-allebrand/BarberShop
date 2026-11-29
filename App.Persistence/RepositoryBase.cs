@@ -16,53 +16,43 @@ public class RepositoryBase<TEntity> : IRepositoryBase<TEntity> where TEntity : 
     }
 
     public IEnumerable<TEntity> GetAll()
-        => _dbSet.ToList();
+        => _dbSet.AsNoTracking().ToList();
 
     public void Insert(TEntity entity)
     {
-        try
-        {
-            _dbSet.Add(entity);
-            _appDbContext.SaveChanges();
-        }
-        catch (Exception e)
-        {
-            throw new Exception($"Erro: {e}");
-        }
+        _dbSet.Add(entity);
+        _appDbContext.SaveChanges();
+    }
+
+    public void InsertRange(IEnumerable<TEntity> entities)
+    {
+        _dbSet.AddRange(entities);
+        _appDbContext.SaveChanges();
     }
 
     public void Update(TEntity entity)
     {
-        try
-        {
-            _dbSet.Update(entity);
-            _appDbContext.SaveChanges();
-        }
-        catch (Exception e)
-        {
-            throw new Exception($"Erro: {e}");
-        }
+        _dbSet.Update(entity);
+        _appDbContext.SaveChanges();
     }
 
     public void Remove(TEntity entity)
     {
-        try
-        {
-            _dbSet.Remove(entity);
-            _appDbContext.SaveChanges();
-        }
-        catch (Exception e)
-        {
-            throw new Exception($"Erro: {e}");
-        }
+        _dbSet.Remove(entity);
+        _appDbContext.SaveChanges();
     }
 
-    public TEntity FindById(int id)
+    public void RemoveRange(IEnumerable<TEntity> entities)
     {
-        var objeto = _appDbContext.Find<TEntity>(id);
-        return objeto ?? throw new Exception("Item não encontrado!");
+        _dbSet.RemoveRange(entities);
+        _appDbContext.SaveChanges();
     }
-    
+
+    public TEntity? FindById(int id)
+    {
+        return _appDbContext.Find<TEntity>(id);
+    }
+
     public IQueryable<TEntity> Query(Expression<Func<TEntity, bool>> where)
     {
         return _dbSet.Where(where).AsNoTracking();

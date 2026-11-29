@@ -7,7 +7,10 @@ public interface IUsuariosService
 {
     IEnumerable<Usuarios> Listar();
     void Cadastrar(CadastrarUsuarioRequestDTO requestDto);
+    int CadastrarComoAdmin(string nome, string telefone, string senha);
     UsuarioAutenticadoResponseDTO Logar(LoginUsuarioRequestDTO requestDto);
-    void Excluir(int id);
-    void Editar(EditarUsuarioRequestDTO request);
+    UsuarioAutenticadoResponseDTO ObterPerfil(int usuarioId);
+    void Excluir(int id, int usuarioSolicitanteId);
+    void Editar(int usuarioAutenticadoId, EditarUsuarioRequestDTO request);
+    string AtualizarFotoPerfil(int usuarioAutenticadoId, string nomeArquivo, byte[] conteudo);
 }

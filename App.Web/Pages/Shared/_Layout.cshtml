@@ -1,57 +1,181 @@
-﻿<!DOCTYPE html>
-<html lang="pt-BR">
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark" data-bs-theme="dark">
 <head>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <title>@ViewData["Title"] - BarberShop</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('barbershop-theme');
+                var theme = (saved === 'light' || saved === 'dark') ? saved : 'dark';
+                document.documentElement.setAttribute('data-theme', theme);
+                document.documentElement.setAttribute('data-bs-theme', theme);
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'dark');
+                document.documentElement.setAttribute('data-bs-theme', 'dark');
+            }
+        })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
     <script type="importmap"></script>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css"/>
-    <link rel="icon" type="image/x-icon" href="~/images/favicon.ico" sizes="256x256" asp-append-version="true"/>
-    <link rel="shortcut icon" type="image/x-icon" href="~/images/favicon.ico" asp-append-version="true"/>
+    <link rel="stylesheet" href="~/lib/sweetalert2/dist/sweetalert2.min.css"/>
+    <link rel="icon" type="image/svg+xml" href="~/images/favicon.svg" asp-append-version="true"/>
+    <link rel="alternate icon" type="image/x-icon" href="~/images/favicon.ico" asp-append-version="true"/>
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true"/>
+    @await RenderSectionAsync("Styles", required: false)
 </head>
 <body>
-<header>
-    <nav class="navbar navbar-expand-lg navbar-dark navbar-modern">
-        <div class="container">
-            <a class="navbar-brand navbar-brand-modern" asp-area="" asp-page="/Index">
-                <img src="~/images/logo-sphinx.png" asp-append-version="true" alt="Ícone BarberShop" class="navbar-brand-icon"/>
-                <span>BarberShop</span>
-            </a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse" aria-controls="navbarSupportedContent"
-                    aria-expanded="false" aria-label="Toggle navigation">
-                <span class="navbar-toggler-icon"></span>
+<header class="app-topbar">
+    <div class="container app-topbar__inner">
+        <div class="app-topbar__left">
+            <button class="topbar-icon-btn"
+                    id="btnOpenSidebar"
+                    type="button"
+                    data-bs-toggle="offcanvas"
+                    data-bs-target="#appSidebar"
+                    aria-controls="appSidebar"
+                    aria-label="Abrir menu de navegação">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="18" x2="21" y2="18"></line>
+                </svg>
             </button>
-            <div class="navbar-collapse collapse justify-content-between">
-                <ul class="navbar-nav">
-                    <li class="nav-item">
-                        <a class="nav-link" asp-area="" asp-page="/Index">Início</a>
-                    </li>
-                    <li class="nav-item d-none" id="navPainelAdminItem">
-                        <a class="nav-link" id="navPainelAdminLink" asp-area="" asp-page="/Admin/Index">Painel Admin</a>
-                    </li>
-                </ul>
 
-                <div class="d-flex align-items-center gap-2 mt-3 mt-lg-0" id="authActions">
-                    <span id="authWelcome" class="text-light small d-none"></span>
-                    <a class="btn btn-outline-light" id="btnEntrar" asp-area="" asp-page="/Entrar">Entrar</a>
-                    <a class="btn btn-primary" asp-area="" asp-page="/Agendar">Agendar</a>
-                    <button class="btn btn-outline-light d-none" id="btnSair" type="button">Sair</button>
-                </div>
+            <a class="topbar-brand" asp-area="" asp-page="/Index">
+                <img src="~/images/logo-barber-pole.svg" asp-append-version="true" alt="BarberShop" class="topbar-brand__icon"/>
+                <span class="topbar-brand__name">BarberShop</span>
+            </a>
+        </div>
+
+        <div class="app-topbar__right">
+            <button class="topbar-icon-btn"
+                    id="btnThemeToggle"
+                    type="button"
+                    aria-label="Alternar tema claro ou escuro"
+                    title="Alternar tema">
+                <svg class="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2"></path>
+                    <path d="M12 20v2"></path>
+                    <path d="m4.93 4.93 1.41 1.41"></path>
+                    <path d="m17.66 17.66 1.41 1.41"></path>
+                    <path d="M2 12h2"></path>
+                    <path d="M20 12h2"></path>
+                    <path d="m6.34 17.66-1.41 1.41"></path>
+                    <path d="m19.07 4.93-1.41 1.41"></path>
+                </svg>
+                <svg class="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+                </svg>
+            </button>
+
+            <a class="btn btn-primary btn-sm topbar-cta" asp-area="" asp-page="/Agendar">Agendar</a>
+        </div>
+    </div>
+</header>
+
+<aside class="offcanvas offcanvas-start app-sidebar" tabindex="-1" id="appSidebar" aria-labelledby="appSidebarLabel">
+    <div class="offcanvas-header app-sidebar__header">
+        <a class="topbar-brand" asp-area="" asp-page="/Index">
+            <img src="~/images/logo-barber-pole.svg" asp-append-version="true" alt="BarberShop" class="topbar-brand__icon"/>
+            <span class="topbar-brand__name" id="appSidebarLabel">BarberShop</span>
+        </a>
+        <button type="button" class="topbar-icon-btn" data-bs-dismiss="offcanvas" aria-label="Fechar menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+        </button>
+    </div>
+
+    <div class="offcanvas-body app-sidebar__body">
+        <div id="sidebarUserCard" class="sidebar-user-card d-none">
+            <div id="sidebarUserAvatar" class="sidebar-user-card__avatar"></div>
+            <div class="sidebar-user-card__info">
+                <strong id="sidebarUserName" class="sidebar-user-card__name"></strong>
+                <span id="sidebarUserRole" class="sidebar-user-card__role"></span>
             </div>
         </div>
-    </nav>
-</header>
-<main role="main" class="pb-4">
+
+        <nav class="sidebar-nav" aria-label="Menu principal">
+            <a class="sidebar-nav__link" data-nav-path="/" asp-area="" asp-page="/Index">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                </svg>
+                <span>Início</span>
+            </a>
+
+            <a class="sidebar-nav__link" data-nav-path="/agendar" asp-area="" asp-page="/Agendar">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <span>Agendar horário</span>
+            </a>
+
+            <a class="sidebar-nav__link d-none" id="navPerfilItem" data-nav-path="/perfil" asp-area="" asp-page="/Perfil">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span>Meu Perfil</span>
+            </a>
+
+            <a class="sidebar-nav__link d-none" id="navPainelAdminItem" data-nav-path="/admin" asp-area="" asp-page="/Admin/Index">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="7" height="9" x="3" y="3" rx="1"></rect>
+                    <rect width="7" height="5" x="14" y="3" rx="1"></rect>
+                    <rect width="7" height="9" x="14" y="12" rx="1"></rect>
+                    <rect width="7" height="5" x="3" y="16" rx="1"></rect>
+                </svg>
+                <span>Painel Admin</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <button type="button" class="sidebar-theme-row" id="btnThemeToggleSidebar">
+                <span class="sidebar-theme-row__label">
+                    <svg class="theme-icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4"></circle>
+                        <path d="M12 2v2"></path>
+                        <path d="M12 20v2"></path>
+                        <path d="m4.93 4.93 1.41 1.41"></path>
+                        <path d="m17.66 17.66 1.41 1.41"></path>
+                        <path d="M2 12h2"></path>
+                        <path d="M20 12h2"></path>
+                        <path d="m6.34 17.66-1.41 1.41"></path>
+                        <path d="m19.07 4.93-1.41 1.41"></path>
+                    </svg>
+                    <svg class="theme-icon-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+                    </svg>
+                    <span id="sidebarThemeText">Modo claro</span>
+                </span>
+                <span class="sidebar-theme-row__pill" id="sidebarThemeBadge">Escuro</span>
+            </button>
+
+            <a class="btn btn-outline-theme w-100" id="btnEntrar" asp-area="" asp-page="/Entrar">Entrar / Criar conta</a>
+            <button class="btn btn-outline-danger w-100 d-none" id="btnSair" type="button">Sair da conta</button>
+        </div>
+    </div>
+</aside>
+
+<main role="main" class="app-main">
     @RenderBody()
 </main>
 
-<footer class="footer text-light">
-    <div class="container">
-        &copy; 2026 - BarberShop
+<footer class="footer">
+    <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span>&copy; 2026 - BarberShop</span>
+        <span class="small text-muted">Estilo clássico, agendamento moderno.</span>
     </div>
 </footer>
 
@@ -64,6 +188,7 @@
 
 <script src="~/lib/jquery/dist/jquery.min.js"></script>
 <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<script src="~/lib/sweetalert2/dist/sweetalert2.min.js"></script>
 
 <script src="~/js/core/cookies.js" asp-append-version="true"></script>
 <script src="~/js/core/requester.js" asp-append-version="true"></script>
@@ -73,6 +198,8 @@
 <script src="~/js/services/servicosService.js" asp-append-version="true"></script>
 <script src="~/js/services/agendamentosService.js" asp-append-version="true"></script>
 <script src="~/js/services/parametrosService.js" asp-append-version="true"></script>
+<script src="~/js/services/funcionariosService.js" asp-append-version="true"></script>
+<script src="~/js/services/horariosFixosService.js" asp-append-version="true"></script>
 
 @await RenderSectionAsync("Scripts", required: false)
 </body>

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="BarberShop Barber Pole">
+  <defs>
+    <clipPath id="poleGlass">
+      <rect x="20" y="15" width="24" height="34" rx="3" />
+    </clipPath>
+    <linearGradient id="metalCap" x1="16" y1="0" x2="48" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9aa1ab" />
+      <stop offset="35%" stop-color="#f3f5f7" />
+      <stop offset="68%" stop-color="#c2c8d0" />
+      <stop offset="100%" stop-color="#7c838d" />
+    </linearGradient>
+    <linearGradient id="glassHighlight" x1="20" y1="0" x2="44" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.22" />
+      <stop offset="22%" stop-color="#ffffff" stop-opacity="0.32" />
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06" />
+      <stop offset="78%" stop-color="#000000" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.28" />
+    </linearGradient>
+  </defs>
+
+  <!-- Top finial ball -->
+  <circle cx="32" cy="6.5" r="4" fill="url(#metalCap)" stroke="#495057" stroke-width="1.2" />
+
+  <!-- Top dome & collar -->
+  <path d="M18 14 C18 9.8 24 8.5 32 8.5 C40 8.5 46 9.8 46 14 Z" fill="url(#metalCap)" stroke="#495057" stroke-width="1.2" />
+  <rect x="16" y="13.5" width="32" height="3.2" rx="1.6" fill="url(#metalCap)" stroke="#495057" stroke-width="1.2" />
+
+  <!-- Glass cylinder with classic barber pole stripes -->
+  <g clip-path="url(#poleGlass)">
+    <rect x="20" y="15" width="24" height="34" fill="#f8f9fa" />
+    <g transform="rotate(-28 32 32)">
+      <rect x="-8" y="-4" width="80" height="7" fill="#c92a2a" />
+      <rect x="-8" y="10" width="80" height="7" fill="#1c54b2" />
+      <rect x="-8" y="24" width="80" height="7" fill="#c92a2a" />
+      <rect x="-8" y="38" width="80" height="7" fill="#1c54b2" />
+      <rect x="-8" y="52" width="80" height="7" fill="#c92a2a" />
+      <rect x="-8" y="66" width="80" height="7" fill="#1c54b2" />
+    </g>
+    <rect x="20" y="15" width="24" height="34" fill="url(#glassHighlight)" />
+  </g>
+  <rect x="20" y="15.5" width="24" height="33" rx="2" stroke="#495057" stroke-width="1.2" />
+
+  <!-- Bottom collar & base -->
+  <rect x="16" y="47.3" width="32" height="3.2" rx="1.6" fill="url(#metalCap)" stroke="#495057" stroke-width="1.2" />
+  <path d="M18 50.5 H46 C46 54.2 40 55.8 32 55.8 C24 55.8 18 54.2 18 50.5 Z" fill="url(#metalCap)" stroke="#495057" stroke-width="1.2" />
+  <circle cx="32" cy="58.2" r="3" fill="url(#metalCap)" stroke="#495057" stroke-width="1.2" />
+</svg>

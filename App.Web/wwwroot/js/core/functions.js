@@ -1,4 +1,6 @@
-﻿function parseDate(input) {
+﻿const THEME_STORAGE_KEY = 'barbershop-theme';
+
+function parseDate(input) {
     if (input instanceof Date) {
         const copia = new Date(input);
         return Number.isNaN(copia.getTime()) ? null : copia;
@@ -118,6 +120,23 @@ function onlyDigits(value) {
     return String(value || '').replace(/\D/g, '');
 }
 
+function formatPhoneBr(value) {
+    const d = onlyDigits(value).slice(0, 11);
+    if (d.length > 10) {
+        return d.replace(/(\d{2})(\d{5})(\d{0,4})/, '($1) $2-$3').trim();
+    }
+    if (d.length > 6) {
+        return d.replace(/(\d{2})(\d{4})(\d{0,4})/, '($1) $2-$3').trim();
+    }
+    if (d.length > 2) {
+        return d.replace(/(\d{2})(\d{0,5})/, '($1) $2').trim();
+    }
+    if (d.length > 0) {
+        return d.replace(/(\d{0,2})/, '($1').trim();
+    }
+    return '';
+}
+
 function applyPhoneMask(selector) {
     const $input = $(selector);
     if ($input.length === 0) {
@@ -125,24 +144,12 @@ function applyPhoneMask(selector) {
     }
 
     $input.on('input', function () {
-        let d = onlyDigits($(this).val()).slice(0, 11);
-
-        if (d.length > 10) {
-            d = d.replace(/(\d{2})(\d{5})(\d{0,4})/, '($1) $2-$3');
-        } else if (d.length > 6) {
-            d = d.replace(/(\d{2})(\d{4})(\d{0,4})/, '($1) $2-$3');
-        } else if (d.length > 2) {
-            d = d.replace(/(\d{2})(\d{0,5})/, '($1) $2');
-        } else if (d.length > 0) {
-            d = d.replace(/(\d{0,2})/, '($1');
-        }
-
-        $(this).val(d.trim());
+        $(this).val(formatPhoneBr($(this).val()));
     });
 }
 
 function escapeHtml(str) {
-    if (!str) {
+    if (str === null || str === undefined) {
         return '';
     }
 
@@ -154,23 +161,193 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
-function exibirMensagem(seletor, mensagem, sucesso) {
-    $(seletor)
-        .text(mensagem)
-        .removeClass('text-danger text-success')
-        .addClass(sucesso ? 'text-success' : 'text-danger');
+/* ===== Avatar seguro (proteção contra XSS em data URI) ===== */
+function validarBase64Imagem(str) {
+    if (typeof str !== 'string') {
+        return false;
+    }
+    const limpo = str.trim();
+    return limpo.length >= 16 && /^[A-Za-z0-9+/=\r\n]+$/.test(limpo);
 }
 
+function obterDataUriFoto(base64) {
+    if (!validarBase64Imagem(base64)) {
+        return null;
+    }
+    const limpo = base64.trim();
+    let mime = 'image/jpeg';
+    if (limpo.startsWith('iVBOR')) {
+        mime = 'image/png';
+    } else if (limpo.startsWith('UklGR')) {
+        mime = 'image/webp';
+    }
+    return `data:${mime};base64,${limpo}`;
+}
+
+function renderAvatarHtml(fotoPerfil, nome, tamanhoPx = 36, extraClass = '') {
+    const dataUri = obterDataUriFoto(fotoPerfil);
+    const alt = escapeHtml(nome ? `Foto de ${nome}` : 'Foto de perfil');
+    const sizeStyle = `width: ${tamanhoPx}px; height: ${tamanhoPx}px;`;
+
+    if (dataUri) {
+        return `<img src="${dataUri}" alt="${alt}" class="avatar-circle ${extraClass}" style="${sizeStyle}" />`;
+    }
+
+    const iconSize = Math.max(14, Math.round(tamanhoPx * 0.52));
+    return `
+        <span class="avatar-circle ${extraClass}" style="${sizeStyle}" aria-hidden="true">
+            <svg width="${iconSize}" height="${iconSize}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+        </span>
+    `;
+}
+
+/* ===== SweetAlert2 Helpers ===== */
+function _swalBase(opcoes) {
+    if (!window.Swal) {
+        return Promise.resolve({ isConfirmed: true });
+    }
+    return Swal.fire({
+        confirmButtonText: 'OK',
+        customClass: {
+            popup: 'barber-swal'
+        },
+        ...opcoes
+    });
+}
+
+function alertaSucesso(mensagem, titulo = 'Sucesso') {
+    return _swalBase({
+        icon: 'success',
+        title: titulo,
+        text: String(mensagem || 'Operação concluída com sucesso.'),
+        timer: 2600,
+        timerProgressBar: true
+    });
+}
+
+function alertaErro(mensagem, titulo = 'Ops!') {
+    return _swalBase({
+        icon: 'error',
+        title: titulo,
+        text: String(mensagem || 'Não foi possível concluir a operação.')
+    });
+}
+
+function alertaAviso(mensagem, titulo = 'Atenção') {
+    return _swalBase({
+        icon: 'warning',
+        title: titulo,
+        text: String(mensagem || 'Verifique os dados informados.')
+    });
+}
+
+function alertaRetorno(retorno, fallbackSucesso = 'Operação concluída com sucesso.') {
+    const tipo = Number(retorno?.tipo ?? TIPO_RETORNO_API.SUCESSO);
+    const mensagem = retorno?.mensagem || fallbackSucesso;
+
+    if (tipo === TIPO_RETORNO_API.AVISO) {
+        return alertaAviso(mensagem);
+    }
+
+    if (tipo === TIPO_RETORNO_API.ERRO) {
+        return alertaErro(mensagem);
+    }
+
+    return alertaSucesso(mensagem);
+}
+
+function alertaRetornoErro(erro, fallback = 'Não foi possível concluir a operação.') {
+    const { tipo, mensagem } = extrairRetornoErro(erro, fallback);
+    if (tipo === TIPO_RETORNO_API.AVISO) {
+        return alertaAviso(mensagem);
+    }
+    return alertaErro(mensagem);
+}
+
+async function alertaConfirmacao({
+    titulo = 'Confirmar ação',
+    texto = 'Deseja realmente continuar?',
+    textoConfirmar = 'Confirmar',
+    textoCancelar = 'Cancelar',
+    perigoso = false
+} = {}) {
+    if (!window.Swal) {
+        return window.confirm(texto);
+    }
+
+    const result = await Swal.fire({
+        icon: perigoso ? 'warning' : 'question',
+        title: titulo,
+        text: texto,
+        showCancelButton: true,
+        confirmButtonText: textoConfirmar,
+        cancelButtonText: textoCancelar,
+        reverseButtons: true,
+        customClass: {
+            popup: 'barber-swal',
+            confirmButton: perigoso ? 'btn btn-danger ms-2' : undefined
+        }
+    });
+
+    return Boolean(result.isConfirmed);
+}
+
+/* ===== Tema Claro / Escuro (Escuro por padrão) ===== */
+function getTemaAtual() {
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function aplicarTema(tema) {
+    const normalizado = tema === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', normalizado);
+    document.documentElement.setAttribute('data-bs-theme', normalizado);
+
+    try {
+        localStorage.setItem(THEME_STORAGE_KEY, normalizado);
+    } catch { /* ignora */ }
+
+    atualizarTextoTemaSidebar(normalizado);
+    window.dispatchEvent(new CustomEvent('theme-changed', { detail: { theme: normalizado } }));
+}
+
+function alternarTema() {
+    aplicarTema(getTemaAtual() === 'dark' ? 'light' : 'dark');
+}
+
+function atualizarTextoTemaSidebar(tema) {
+    const ehEscuro = tema === 'dark';
+    $('#sidebarThemeText').text(ehEscuro ? 'Mudar para claro' : 'Mudar para escuro');
+    $('#sidebarThemeBadge').text(ehEscuro ? 'Escuro' : 'Claro');
+}
+
+/* ===== Sessão do Usuário ===== */
 function getUsuarioLogado() {
     try {
-        return JSON.parse(sessionStorage.getItem('usuario-logado') || 'null');
+        const usuario = JSON.parse(sessionStorage.getItem('usuario-logado') || 'null');
+        if (!usuario || !getAuthToken()) {
+            return null;
+        }
+        return usuario;
     } catch {
         return null;
     }
 }
 
 function salvarSessaoUsuario(usuario) {
-    sessionStorage.setItem('usuario-logado', JSON.stringify(usuario));
+    if (!usuario) {
+        return;
+    }
+
+    if (usuario.token) {
+        salvarAuthToken(usuario.token);
+    }
+
+    const copiaSemToken = { ...usuario };
+    delete copiaSemToken.token;
+    sessionStorage.setItem('usuario-logado', JSON.stringify(copiaSemToken));
 }
 
 function isUsuarioAdmin(usuario) {
@@ -179,33 +356,67 @@ function isUsuarioAdmin(usuario) {
 
 function limparSessaoUsuario() {
     sessionStorage.removeItem('usuario-logado');
+    limparAuthToken();
 }
 
 function atualizarEstadoAuthLayout() {
     const usuario = getUsuarioLogado();
     const $entrar = $('#btnEntrar');
     const $sair = $('#btnSair');
-    const $welcome = $('#authWelcome');
     const $admin = $('#navPainelAdminItem');
+    const $perfil = $('#navPerfilItem');
+    const $userCard = $('#sidebarUserCard');
 
     if (!usuario) {
-        $entrar.removeClass('d-none').attr('aria-hidden', 'false');
+        $entrar.removeClass('d-none');
         $sair.addClass('d-none');
-        $welcome.addClass('d-none').text('');
         $admin.addClass('d-none');
+        $perfil.addClass('d-none');
+        $userCard.addClass('d-none');
         return;
     }
 
-    $welcome.text(`Olá, ${escapeHtml(usuario.nome || 'usuário')}`).removeClass('d-none');
-    $entrar.addClass('d-none').attr('aria-hidden', 'true');
+    const ehAdmin = isUsuarioAdmin(usuario);
+    $('#sidebarUserAvatar').html(renderAvatarHtml(usuario.fotoPerfil, usuario.nome, 40));
+    $('#sidebarUserName').text(usuario.nome || 'Usuário');
+    $('#sidebarUserRole').text(ehAdmin ? 'Administrador' : 'Cliente');
+    $userCard.removeClass('d-none');
+
+    $entrar.addClass('d-none');
     $sair.removeClass('d-none');
-    $admin.toggleClass('d-none', !isUsuarioAdmin(usuario));
+    $admin.toggleClass('d-none', !ehAdmin);
+    $perfil.removeClass('d-none');
+}
+
+function marcarLinkAtivoSidebar() {
+    const path = (window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+    $('.sidebar-nav__link').each(function () {
+        const target = String($(this).data('nav-path') || '/').toLowerCase();
+        const ativo = target === '/' ? (path === '/' || path === '/index') : path.startsWith(target);
+        $(this).toggleClass('active', ativo);
+    });
 }
 
 $(document).ready(function () {
+    atualizarTextoTemaSidebar(getTemaAtual());
     atualizarEstadoAuthLayout();
+    marcarLinkAtivoSidebar();
 
-    $('#btnSair').on('click', function () {
+    $('#btnThemeToggle, #btnThemeToggleSidebar').on('click', function () {
+        alternarTema();
+    });
+
+    $('#btnSair').on('click', async function () {
+        const confirmado = await alertaConfirmacao({
+            titulo: 'Sair da conta',
+            texto: 'Deseja encerrar sua sessão agora?',
+            textoConfirmar: 'Sair'
+        });
+
+        if (!confirmado) {
+            return;
+        }
+
         limparSessaoUsuario();
         window.location.href = '/';
     });

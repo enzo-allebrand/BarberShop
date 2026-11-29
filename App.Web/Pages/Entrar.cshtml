@@ -6,8 +6,9 @@
 
 <section class="auth-page">
     <div class="auth-card glass-card">
-        <h1 class="mb-1">Bem-vindo</h1>
-        <p class="text-muted mb-4">Entre na sua conta ou crie uma nova.</p>
+        <span class="section-tag">Acesso</span>
+        <h1 class="h2 mb-1">Bem-vindo</h1>
+        <p class="text-muted mb-4">Entre na sua conta ou crie uma nova para gerenciar horários fixos e perfil.</p>
 
         <div class="auth-toggle mb-4" role="tablist">
             <button class="auth-toggle__btn active" id="login-tab"
@@ -29,11 +30,11 @@
                 <form id="loginForm" class="d-grid gap-3">
                     <div>
                         <label class="form-label" for="loginUsuario">Usuário</label>
-                        <input id="loginUsuario" class="form-control" required maxlength="100" />
+                        <input id="loginUsuario" class="form-control" autocomplete="username" required maxlength="100" />
                     </div>
                     <div>
                         <label class="form-label" for="loginSenha">Senha</label>
-                        <input id="loginSenha" type="password" class="form-control" required maxlength="100" />
+                        <input id="loginSenha" type="password" class="form-control" autocomplete="current-password" required maxlength="100" />
                     </div>
                     <button class="btn btn-primary w-100" type="submit">Entrar</button>
                 </form>
@@ -43,22 +44,21 @@
                 <form id="cadastroForm" class="d-grid gap-3">
                     <div>
                         <label class="form-label" for="cadastroUsuario">Usuário</label>
-                        <input id="cadastroUsuario" class="form-control" required maxlength="100" />
+                        <input id="cadastroUsuario" class="form-control" autocomplete="username" required maxlength="100" />
                     </div>
                     <div>
                         <label class="form-label" for="cadastroTelefone">Telefone</label>
-                        <input id="cadastroTelefone" class="form-control" required maxlength="20" />
+                        <input id="cadastroTelefone" class="form-control" autocomplete="tel" placeholder="(55) 99999-9999" required maxlength="20" />
                     </div>
                     <div>
                         <label class="form-label" for="cadastroSenha">Senha</label>
-                        <input id="cadastroSenha" type="password" class="form-control" required maxlength="100" />
+                        <input id="cadastroSenha" type="password" class="form-control" autocomplete="new-password" minlength="6" required maxlength="100" />
+                        <small class="text-muted">Mínimo de 6 caracteres.</small>
                     </div>
                     <button class="btn btn-primary w-100" type="submit">Criar conta</button>
                 </form>
             </div>
         </div>
-
-        <p id="mensagemAuth" class="mt-3 mb-0"></p>
     </div>
 </section>
 

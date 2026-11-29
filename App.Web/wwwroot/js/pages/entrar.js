@@ -1,6 +1,5 @@
-﻿$(document).ready(function () {
+$(document).ready(function () {
     redirecionarSeJaAutenticado();
-    exibirMensagemPosCadastro();
     applyPhoneMask('#cadastroTelefone');
 
     $('#loginForm').on('submit', async function (event) {
@@ -15,35 +14,42 @@
 });
 
 async function fazerLogin() {
-    const payload = {
-        usuario: $('#loginUsuario').val().trim(),
-        senha: $('#loginSenha').val().trim()
-    };
+    const $btn = $('#loginForm button[type="submit"]');
+    const usuario = $('#loginUsuario').val().trim();
+    const senha = $('#loginSenha').val().trim();
 
-    if (!payload.usuario || !payload.senha) {
-        exibirMensagem('#mensagemAuth', 'Informe usuário e senha.', false);
+    if (!usuario || !senha) {
+        await alertaAviso('Informe usuário e senha.');
         return;
     }
 
     try {
-        const usuario = await Usuarios_Logar(payload);
-
-        salvarSessaoUsuario(usuario);
-        window.dispatchEvent(new Event('auth-changed'));
-
-        if (isUsuarioAdmin(usuario)) {
-            window.location.href = '/admin';
-            return;
-        }
-
-        window.location.href = '/';
+        $btn.prop('disabled', true).text('Entrando...');
+        await autenticarERedirecionar(usuario, senha);
     } catch (erro) {
-        const mensagem = erro.responseJSON || erro.responseText || 'Não foi possível realizar o login.';
-        exibirMensagem('#mensagemAuth', mensagem, false);
+        await alertaRetornoErro(erro, 'Não foi possível realizar o login.');
+    } finally {
+        $btn.prop('disabled', false).text('Entrar');
     }
 }
 
+async function autenticarERedirecionar(usuario, senha) {
+    const payload = { usuario, senha };
+    const dadosUsuario = await Usuarios_Logar(payload);
+
+    salvarSessaoUsuario(dadosUsuario);
+    window.dispatchEvent(new Event('auth-changed'));
+
+    if (isUsuarioAdmin(dadosUsuario)) {
+        window.location.href = '/admin';
+        return;
+    }
+
+    window.location.href = '/';
+}
+
 async function criarConta() {
+    const $btn = $('#cadastroForm button[type="submit"]');
     const payload = {
         nome: $('#cadastroUsuario').val().trim(),
         numeroTelefone: $('#cadastroTelefone').val().trim(),
@@ -51,16 +57,31 @@ async function criarConta() {
     };
 
     if (!payload.nome || !payload.numeroTelefone || !payload.senha) {
-        exibirMensagem('#mensagemAuth', 'Preencha os campos obrigatórios para criar sua conta.', false);
+        await alertaAviso('Preencha todos os campos obrigatórios para criar sua conta.');
+        return;
+    }
+
+    if (payload.senha.length < 6) {
+        await alertaAviso('A senha deve ter pelo menos 6 caracteres.');
         return;
     }
 
     try {
+        $btn.prop('disabled', true).text('Criando conta...');
         await Usuarios_Cadastrar(payload);
-        window.location.href = '/entrar?cadastro=sucesso';
+
+        try {
+            await autenticarERedirecionar(payload.nome, payload.senha);
+        } catch {
+            await alertaSucesso('Conta criada com sucesso! Faça seu login para continuar.');
+            $('#login-tab').trigger('click');
+            $('#loginUsuario').val(payload.nome);
+            $('#loginSenha').val('').trigger('focus');
+        }
     } catch (erro) {
-        const mensagem = erro.responseJSON || erro.responseText || 'Não foi possível concluir o cadastro.';
-        exibirMensagem('#mensagemAuth', mensagem, false);
+        await alertaRetornoErro(erro, 'Não foi possível concluir o cadastro.');
+    } finally {
+        $btn.prop('disabled', false).text('Criar conta');
     }
 }
 
@@ -71,18 +92,4 @@ function redirecionarSeJaAutenticado() {
     }
 
     window.location.replace(isUsuarioAdmin(usuario) ? '/admin' : '/');
-}
-
-function exibirMensagemPosCadastro() {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('cadastro') !== 'sucesso') {
-        return;
-    }
-
-    exibirMensagem('#mensagemAuth', 'Conta criada com sucesso! Faça seu login.', true);
-    $('#loginUsuario').trigger('focus');
-
-    params.delete('cadastro');
-    const novaUrl = `${window.location.pathname}${params.size ? `?${params}` : ''}`;
-    window.history.replaceState({}, document.title, novaUrl);
 }

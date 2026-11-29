@@ -55,19 +55,30 @@ public class ServicosService : IServicosService
             throw new InvalidOperationException("O nome do serviço é obrigatório.");
         }
 
-        if (request.Duracao <= TimeSpan.Zero)
+        var nome = request.Nome.Trim();
+        if (nome.Length > 100)
         {
-            throw new InvalidOperationException("A duração do serviço deve ser maior que zero.");
+            throw new InvalidOperationException("O nome do serviço deve ter no máximo 100 caracteres.");
         }
 
-        if (request.Valor <= 0)
+        if (!string.IsNullOrWhiteSpace(request.Descricao) && request.Descricao.Trim().Length > 300)
         {
-            throw new InvalidOperationException("O valor do serviço deve ser maior que zero.");
+            throw new InvalidOperationException("A descrição deve ter no máximo 300 caracteres.");
+        }
+
+        if (request.Duracao < TimeSpan.FromMinutes(5) || request.Duracao > TimeSpan.FromHours(8))
+        {
+            throw new InvalidOperationException("A duração do serviço deve estar entre 5 minutos e 8 horas.");
+        }
+
+        if (request.Valor <= 0 || request.Valor > 100_000m)
+        {
+            throw new InvalidOperationException("Informe um valor válido maior que zero.");
         }
 
         var servico = new Servicos
         {
-            Nome = request.Nome.Trim(),
+            Nome = nome,
             Descricao = string.IsNullOrWhiteSpace(request.Descricao) ? null : request.Descricao.Trim(),
             Duracao = request.Duracao,
             Valor = request.Valor,
@@ -80,7 +91,9 @@ public class ServicosService : IServicosService
 
     public bool AlterarStatus(int id, bool ativo)
     {
-        var servico = _servicoRepository.FindById(id);
+        var servico = _servicoRepository.FindById(id)
+                      ?? throw new InvalidOperationException("Serviço não encontrado.");
+
         servico.Ativo = ativo;
         _servicoRepository.Update(servico);
         return true;
