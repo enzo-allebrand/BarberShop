@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#141414" />
+  <defs>
+    <clipPath id="favGlass">
+      <rect x="21" y="16" width="22" height="32" rx="2.5" />
+    </clipPath>
+    <linearGradient id="favCap" x1="17" y1="0" x2="47" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9aa1ab" />
+      <stop offset="40%" stop-color="#f3f5f7" />
+      <stop offset="100%" stop-color="#7c838d" />
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="8.5" r="3.6" fill="url(#favCap)" />
+  <rect x="17" y="13" width="30" height="3.5" rx="1.75" fill="url(#favCap)" />
+  <g clip-path="url(#favGlass)">
+    <rect x="21" y="16" width="22" height="32" fill="#ffffff" />
+    <g transform="rotate(-28 32 32)">
+      <rect x="-8" y="-2" width="80" height="7" fill="#d63031" />
+      <rect x="-8" y="12" width="80" height="7" fill="#1e56c5" />
+      <rect x="-8" y="26" width="80" height="7" fill="#d63031" />
+      <rect x="-8" y="40" width="80" height="7" fill="#1e56c5" />
+      <rect x="-8" y="54" width="80" height="7" fill="#d63031" />
+    </g>
+  </g>
+  <rect x="17" y="47.5" width="30" height="3.5" rx="1.75" fill="url(#favCap)" />
+  <circle cx="32" cy="55.5" r="3.2" fill="url(#favCap)" />
+</svg>

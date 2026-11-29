@@ -49,21 +49,16 @@ async function carregarInfoGrid() {
         const abertura = formatTimeValue(p.horarioAbertura);
         const fechamento = formatTimeValue(p.horarioFechamento);
         const diasLabel = formatarDiasFuncionamento(p.diasFuncionamento);
-        $('#infoHorarios').html(`${escapeHtml(diasLabel)}: ${escapeHtml(abertura)} às ${escapeHtml(fechamento)}`);
+        $('#infoHorarios').text(`${diasLabel}: ${abertura} às ${fechamento}`);
 
-        if (p.localizacao) {
-            $('#infoLocalizacao').text(p.localizacao);
-        } else {
-            $('#infoLocalizacao').text('Localização não informada.');
-        }
+        $('#infoLocalizacao').text(p.localizacao || 'Localização não informada.');
 
-        let contato = p.telefonePrincipal || 'Não informado';
-        if (p.telefoneSecundario) {
-            contato += `<br />${escapeHtml(p.telefoneSecundario)}`;
-        }
-        $('#infoContato').html(escapeHtml(p.telefonePrincipal || 'Não informado') + (p.telefoneSecundario ? `<br />${escapeHtml(p.telefoneSecundario)}` : ''));
-
-    } catch { /* ignora */}
+        const telPrincipal = p.telefonePrincipal ? (formatPhoneBr(p.telefonePrincipal) || p.telefonePrincipal) : 'Não informado';
+        const telSecundario = p.telefoneSecundario ? (formatPhoneBr(p.telefoneSecundario) || p.telefoneSecundario) : '';
+        $('#infoContato').html(
+            escapeHtml(telPrincipal) + (telSecundario ? `<br />${escapeHtml(telSecundario)}` : '')
+        );
+    } catch { /* ignora */ }
 }
 
 async function carregarDisponibilidadeSemanal(container, servicoId, funcionarioId) {
@@ -105,10 +100,12 @@ function renderizarServicosHome(container, servicos) {
         const nome = escapeHtml(servico.nome);
         const duracaoMin = formatDurationMinutes(servico.duracao);
         const valor = formatCurrencyBr(servico.valor);
+        const descricao = servico.descricao ? `<p class="small text-muted mb-2">${escapeHtml(servico.descricao)}</p>` : '';
 
         container.append(`
             <article class="soft-card servico-home-card">
                 <h3>${nome}</h3>
+                ${descricao}
                 <p class="servico-meta">${duracaoMin} min</p>
                 <strong>${valor}</strong>
             </article>
@@ -120,19 +117,16 @@ function renderizarEquipeHome(container, funcionarios) {
     container.empty();
 
     if (funcionarios.length === 0) {
-        container.html('<p class="text-muted">Nenhum funcionário disponível no momento.</p>');
+        container.html('<p class="text-muted">Nenhum profissional disponível no momento.</p>');
         return;
     }
 
     funcionarios.forEach(function (funcionario) {
         const nome = escapeHtml(funcionario.nome);
-        const fotoHtml = funcionario.fotoPerfil
-            ? `<img src="data:image/jpeg;base64,${funcionario.fotoPerfil}" alt="Foto de ${nome}" class="rounded-circle mb-2" style="width: 72px; height: 72px; object-fit: cover;" />`
-            : `<div class="rounded-circle bg-secondary text-light d-inline-flex align-items-center justify-content-center mb-2" style="width: 72px; height: 72px;"><i class="bi bi-person"></i></div>`;
 
         container.append(`
             <article class="soft-card servico-home-card text-center">
-                ${fotoHtml}
+                ${renderAvatarHtml(funcionario.fotoPerfil, funcionario.nome, 74, 'mb-2')}
                 <h3>${nome}</h3>
             </article>
         `);

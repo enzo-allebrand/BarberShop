@@ -2,10 +2,14 @@
 let manualServicos = [];
 let datasFolga = [];
 let dashboardChart = null;
-const aprovacoesEmAndamento = new Set();
+let ultimosDadosDashboard = { categorias: [], valores: [] };
+const operacoesAgendamentoEmAndamento = new Set();
 
-$(document).ready(function () {
+$(document).ready(async function () {
     applyPhoneMask('#manualTelefoneCliente');
+    applyPhoneMask('#funcionarioTelefone');
+    applyPhoneMask('#paramTelefonePrincipal');
+    applyPhoneMask('#paramTelefoneSecundario');
 
     $('#adminLoginForm').on('submit', async function (event) {
         event.preventDefault();
@@ -23,7 +27,7 @@ $(document).ready(function () {
     });
 
     $('#filtroDataAgenda').on('change', async function () {
-        await carregarAgendaDoDia();
+        await carregarAgendamentosEInsights();
     });
 
     $('#filtroFuncionarioDashboard').on('change', async function () {
@@ -48,78 +52,122 @@ $(document).ready(function () {
         await salvarParametros();
     });
 
-    $('#adminSair').on('click', function () {
+    $('#btnAtualizarPainel').on('click', async function () {
+        await carregarTudoAdmin(false);
+    });
+
+    $('#adminSair').on('click', async function () {
+        const confirmado = await alertaConfirmacao({
+            titulo: 'Sair do painel',
+            texto: 'Deseja encerrar sua sessão administrativa?',
+            textoConfirmar: 'Sair'
+        });
+
+        if (!confirmado) {
+            return;
+        }
+
         limparSessaoUsuario();
         pararAutoRefreshAdmin();
         atualizarEstadoAuthLayout();
         exibirLogin();
     });
 
-    prepararDatasPadrao();
+    window.addEventListener('theme-changed', function () {
+        atualizarTemaGrafico();
+    });
 
-    if (getUsuarioLogado()) {
-        exibirPainel();
-        carregarServicosParaManual();
-        carregarFuncionariosParaManual();
-        carregarFuncionariosAdmin();
-        carregarParametros();
-        carregarPainel();
-        iniciarAutoRefreshAdmin();
-    } else {
-        exibirLogin();
-    }
+    prepararDatasPadrao();
+    await validarSessaoAdminInicial();
 });
 
+async function validarSessaoAdminInicial() {
+    const usuarioLocal = getUsuarioLogado();
+
+    if (!usuarioLocal) {
+        exibirLogin();
+        return;
+    }
+
+    if (!isUsuarioAdmin(usuarioLocal)) {
+        exibirLogin();
+        await alertaAviso('Sua conta não possui permissão de administrador. Faça login com uma conta administrativa.');
+        return;
+    }
+
+    try {
+        const perfilServidor = await Usuarios_Me();
+        if (!isUsuarioAdmin(perfilServidor)) {
+            limparSessaoUsuario();
+            window.dispatchEvent(new Event('auth-changed'));
+            exibirLogin();
+            await alertaAviso('Acesso restrito a administradores.');
+            return;
+        }
+
+        salvarSessaoUsuario({ ...usuarioLocal, ...perfilServidor });
+        window.dispatchEvent(new Event('auth-changed'));
+
+        exibirPainel();
+        await carregarTudoAdmin(false);
+        iniciarAutoRefreshAdmin();
+    } catch {
+        exibirLogin();
+    }
+}
+
 async function autenticarAdmin() {
+    const $btn = $('#btnAdminLogin');
     const payload = {
         usuario: $('#adminUsuario').val().trim(),
         senha: $('#adminSenha').val().trim()
     };
 
     if (!payload.usuario || !payload.senha) {
-        exibirMensagem('#adminMensagem', 'Informe usuário e senha.', false);
+        await alertaAviso('Informe usuário e senha.');
         return;
     }
 
     try {
+        $btn.prop('disabled', true).text('Validando...');
         const usuario = await Usuarios_LogarAdmin(payload);
         salvarSessaoUsuario(usuario);
         window.dispatchEvent(new Event('auth-changed'));
+
         exibirPainel();
-        await carregarServicosParaManual();
-        await carregarFuncionariosParaManual();
-        await carregarFuncionariosAdmin();
-        await carregarParametros();
-        await carregarPainel();
+        await carregarTudoAdmin(false);
         iniciarAutoRefreshAdmin();
     } catch (erro) {
         if (erro.status === 403) {
-            exibirMensagem('#adminMensagem', 'Você não tem permissão para acessar o painel administrativo.', false);
+            await alertaErro('Você não tem permissão para acessar o painel administrativo.', 'Acesso negado');
             return;
         }
-        exibirMensagem('#adminMensagem', erro.responseJSON || erro.responseText || 'Não foi possível validar o acesso administrativo.', false);
+        await alertaRetornoErro(erro, 'Não foi possível validar o acesso administrativo.');
+    } finally {
+        $btn.prop('disabled', false).text('Entrar no painel');
     }
 }
 
 function exibirPainel() {
     $('#adminLoginCard').addClass('d-none');
     $('#adminPainel').removeClass('d-none');
-    $('#adminMensagem').text('');
 }
 
 function exibirLogin() {
+    pararAutoRefreshAdmin();
     $('#adminPainel').addClass('d-none');
     $('#adminLoginCard').removeClass('d-none');
     $('#adminLoginForm')[0].reset();
-    exibirMensagem('#adminMensagem', '', false);
 }
 
 function iniciarAutoRefreshAdmin() {
     pararAutoRefreshAdmin();
     adminAutoRefreshId = window.setInterval(async function () {
-        if ($('#adminPainel').hasClass('d-none')) return;
-        await carregarPainel();
-    }, 12000);
+        if ($('#adminPainel').hasClass('d-none') || document.hidden) {
+            return;
+        }
+        await carregarPainel(true);
+    }, 15000);
 }
 
 function pararAutoRefreshAdmin() {
@@ -130,22 +178,43 @@ function pararAutoRefreshAdmin() {
     adminAutoRefreshId = null;
 }
 
-async function carregarPainel() {
+async function carregarTudoAdmin(silencioso = false) {
     await Promise.all([
-        carregarServicosAdmin(),
-        carregarSolicitacoesPendentes(),
-        carregarAgendaDoDia(),
+        carregarPainel(silencioso),
+        carregarServicosParaManual(),
+        carregarFuncionariosParaManual(),
+        carregarFuncionariosAdmin(silencioso),
+        carregarParametros()
+    ]);
+}
+
+async function carregarPainel(silencioso = false) {
+    await Promise.all([
+        carregarServicosAdmin(silencioso),
+        carregarAgendamentosEInsights(silencioso),
         carregarDashboard()
     ]);
 }
 
+async function tratarSessaoExpiradaSeNecessario(erro) {
+    if (erro?.status === 401 || erro?.status === 403) {
+        pararAutoRefreshAdmin();
+        exibirLogin();
+        await alertaAviso('Sua sessão administrativa expirou ou foi revogada. Faça login novamente.');
+        return true;
+    }
+    return false;
+}
+
+/* ===== Serviços ===== */
 async function cadastrarServico() {
+    const $btn = $('#btnCadastrarServico');
     const duracaoMinutos = Number($('#servicoDuracao').val());
     const nome = $('#servicoNome').val().trim();
     const valor = Number($('#servicoValor').val());
 
     if (!nome || !valor || !duracaoMinutos) {
-        exibirMensagem('#adminServicoMensagem', 'Preencha nome, duração e valor do serviço.', false);
+        await alertaAviso('Preencha nome, duração e valor do serviço.');
         return;
     }
 
@@ -160,30 +229,40 @@ async function cadastrarServico() {
     };
 
     try {
-        const mensagem = await Servicos_Incluir(payload);
-        exibirMensagem('#adminServicoMensagem', mensagem || 'Serviço cadastrado com sucesso.', true);
+        $btn.prop('disabled', true).text('Cadastrando...');
+        const resposta = await Servicos_Incluir(payload);
 
-        $('#servicoNome').val('');
+        $('#novoServicoForm')[0].reset();
         $('#servicoDuracao').val('30');
-        $('#servicoValor').val('');
-        $('#servicoDescricao').val('');
 
-        await carregarServicosAdmin();
+        await Promise.all([
+            carregarServicosAdmin(false),
+            carregarServicosParaManual(),
+            carregarAgendamentosEInsights(true)
+        ]);
+
+        await alertaRetorno(resposta, 'Serviço cadastrado com sucesso.');
     } catch (erro) {
-        exibirMensagem('#adminServicoMensagem', erro.responseJSON || erro.responseText || 'Não foi possível cadastrar o serviço.', false);
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        await alertaRetornoErro(erro, 'Não foi possível cadastrar o serviço.');
+    } finally {
+        $btn.prop('disabled', false).text('Cadastrar serviço');
     }
 }
 
-async function carregarServicosAdmin() {
+async function carregarServicosAdmin(silencioso = false) {
     const body = $('#adminServicosBody');
-    body.html('<tr><td colspan="4" class="text-muted">Carregando...</td></tr>');
+    if (!silencioso) {
+        body.html('<tr><td colspan="4" class="text-muted">Carregando...</td></tr>');
+    }
 
     try {
         const servicos = await Servicos_ListarTodos();
+        const ativosCount = (servicos || []).filter(item => Boolean(item.ativo)).length;
+        $('#insightServicosAtivos').text(String(ativosCount));
 
         if (!servicos || servicos.length === 0) {
             body.html('<tr><td colspan="4" class="text-muted">Nenhum serviço cadastrado.</td></tr>');
-            atualizarInsights([], []);
             return;
         }
 
@@ -197,7 +276,8 @@ async function carregarServicosAdmin() {
                     <td>${formatTimeValue(duracao)}</td>
                     <td>${formatCurrencyBr(valor)}</td>
                     <td>
-                        <button class="btn btn-sm ${ativo ? 'btn-success' : 'btn-outline-light'}"
+                        <button type="button"
+                                class="btn btn-sm ${ativo ? 'btn-success' : 'btn-outline-theme'}"
                                 data-servico-status-id="${id}"
                                 data-ativo="${ativo}">
                             ${ativo ? 'Ativo' : 'Inativo'}
@@ -215,20 +295,27 @@ async function carregarServicosAdmin() {
             $btn.prop('disabled', true).text('Aguarde...');
 
             try {
-                await Servicos_AlterarStatus(id, !ativoAtual);
-                exibirMensagem('#adminServicoMensagem', `Serviço ${!ativoAtual ? 'ativado' : 'desativado'} com sucesso.`, true);
-                await carregarServicosAdmin();
+                const resposta = await Servicos_AlterarStatus(id, !ativoAtual);
+                await Promise.all([
+                    carregarServicosAdmin(true),
+                    carregarServicosParaManual()
+                ]);
+                await alertaRetorno(resposta, `Serviço ${!ativoAtual ? 'ativado' : 'desativado'} com sucesso.`);
             } catch (erro) {
-                exibirMensagem('#adminServicoMensagem', erro.responseJSON || erro.responseText || 'Não foi possível alterar o status.', false);
-                $btn.prop('disabled', false);
+                if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+                await alertaRetornoErro(erro, 'Não foi possível alterar o status do serviço.');
+                $btn.prop('disabled', false).text(ativoAtual ? 'Ativo' : 'Inativo');
             }
         });
-    } catch {
+    } catch (erro) {
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
         body.html('<tr><td colspan="4" class="text-danger">Erro ao carregar serviços.</td></tr>');
     }
 }
 
+/* ===== Funcionários ===== */
 async function cadastrarFuncionario() {
+    const $btn = $('#btnCadastrarFuncionario');
     const payload = {
         nome: $('#funcionarioNome').val().trim(),
         numeroTelefone: $('#funcionarioTelefone').val().trim(),
@@ -236,26 +323,39 @@ async function cadastrarFuncionario() {
     };
 
     if (!payload.nome || !payload.numeroTelefone || !payload.senha) {
-        exibirMensagem('#adminFuncionarioMensagem', 'Preencha nome, telefone e senha do funcionário.', false);
+        await alertaAviso('Preencha nome, telefone e senha do funcionário.');
+        return;
+    }
+
+    if (payload.senha.length < 6) {
+        await alertaAviso('A senha deve ter pelo menos 6 caracteres.');
         return;
     }
 
     try {
-        await Funcionarios_Cadastrar(payload);
-        exibirMensagem('#adminFuncionarioMensagem', 'Funcionário cadastrado com sucesso.', true);
-
+        $btn.prop('disabled', true).text('Cadastrando...');
+        const resposta = await Funcionarios_Cadastrar(payload);
         $('#novoFuncionarioForm')[0].reset();
 
-        await carregarFuncionariosAdmin();
-        await carregarFuncionariosParaManual();
+        await Promise.all([
+            carregarFuncionariosAdmin(false),
+            carregarFuncionariosParaManual()
+        ]);
+
+        await alertaRetorno(resposta, 'Funcionário cadastrado com sucesso.');
     } catch (erro) {
-        exibirMensagem('#adminFuncionarioMensagem', erro.responseJSON || erro.responseText || 'Não foi possível cadastrar o funcionário.', false);
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        await alertaRetornoErro(erro, 'Não foi possível cadastrar o funcionário.');
+    } finally {
+        $btn.prop('disabled', false).text('Cadastrar funcionário');
     }
 }
 
-async function carregarFuncionariosAdmin() {
+async function carregarFuncionariosAdmin(silencioso = false) {
     const body = $('#adminFuncionariosBody');
-    body.html('<tr><td colspan="3" class="text-muted">Carregando...</td></tr>');
+    if (!silencioso) {
+        body.html('<tr><td colspan="3" class="text-muted">Carregando...</td></tr>');
+    }
 
     try {
         const funcionarios = await Funcionarios_Listar();
@@ -267,14 +367,20 @@ async function carregarFuncionariosAdmin() {
 
         body.empty();
         funcionarios.forEach(function (item) {
-            const { id, nome, numeroTelefone, ativo } = item;
+            const { id, nome, numeroTelefone, ativo, fotoPerfil } = item;
 
             body.append(`
                 <tr>
-                    <td>${escapeHtml(nome)}</td>
-                    <td>${escapeHtml(numeroTelefone)}</td>
                     <td>
-                        <button class="btn btn-sm ${ativo ? 'btn-success' : 'btn-outline-light'}"
+                        <div class="d-flex align-items-center gap-2">
+                            ${renderAvatarHtml(fotoPerfil, nome, 30)}
+                            <span>${escapeHtml(nome)}</span>
+                        </div>
+                    </td>
+                    <td>${escapeHtml(formatPhoneBr(numeroTelefone) || numeroTelefone || '-')}</td>
+                    <td>
+                        <button type="button"
+                                class="btn btn-sm ${ativo ? 'btn-success' : 'btn-outline-theme'}"
                                 data-funcionario-status-id="${id}"
                                 data-ativo="${ativo}">
                             ${ativo ? 'Ativo' : 'Inativo'}
@@ -292,16 +398,20 @@ async function carregarFuncionariosAdmin() {
             $btn.prop('disabled', true).text('Aguarde...');
 
             try {
-                await Funcionarios_AlterarStatus(id, !ativoAtual);
-                exibirMensagem('#adminFuncionarioMensagem', `Funcionário ${!ativoAtual ? 'ativado' : 'desativado'} com sucesso.`, true);
-                await carregarFuncionariosAdmin();
-                await carregarFuncionariosParaManual();
+                const resposta = await Funcionarios_AlterarStatus(id, !ativoAtual);
+                await Promise.all([
+                    carregarFuncionariosAdmin(true),
+                    carregarFuncionariosParaManual()
+                ]);
+                await alertaRetorno(resposta, `Funcionário ${!ativoAtual ? 'ativado' : 'desativado'} com sucesso.`);
             } catch (erro) {
-                exibirMensagem('#adminFuncionarioMensagem', erro.responseJSON || erro.responseText || 'Não foi possível alterar o status.', false);
-                $btn.prop('disabled', false);
+                if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+                await alertaRetornoErro(erro, 'Não foi possível alterar o status do funcionário.');
+                $btn.prop('disabled', false).text(ativoAtual ? 'Ativo' : 'Inativo');
             }
         });
-    } catch {
+    } catch (erro) {
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
         body.html('<tr><td colspan="3" class="text-danger">Erro ao carregar funcionários.</td></tr>');
     }
 }
@@ -334,6 +444,34 @@ async function carregarFuncionariosParaManual() {
     }
 }
 
+/* ===== Dashboard 7 dias ===== */
+function obterOpcoesTemaGrafico() {
+    const modo = getTemaAtual();
+    const corTexto = modo === 'light' ? '#5d5d68' : '#a3a3b2';
+    const corGrade = modo === 'light' ? '#e5e2da' : '#282832';
+    const corBarra = modo === 'light' ? '#18181c' : '#d4a359';
+
+    return {
+        theme: { mode: modo },
+        colors: [corBarra],
+        chart: { background: 'transparent' },
+        grid: { borderColor: corGrade },
+        xaxis: { labels: { style: { colors: corTexto } } },
+        yaxis: { labels: { style: { colors: corTexto } } }
+    };
+}
+
+function atualizarTemaGrafico() {
+    if (!dashboardChart) return;
+    dashboardChart.updateOptions({
+        ...obterOpcoesTemaGrafico(),
+        xaxis: {
+            categories: ultimosDadosDashboard.categorias,
+            labels: obterOpcoesTemaGrafico().xaxis.labels
+        }
+    });
+}
+
 async function carregarDashboard() {
     const funcionarioId = $('#filtroFuncionarioDashboard').val() || null;
 
@@ -341,140 +479,259 @@ async function carregarDashboard() {
         const dados = await Agendamentos_ObterDashboard(funcionarioId);
         const categorias = (dados || []).map(d => formatDateBrShort(String(d.data).slice(0, 10)));
         const valores = (dados || []).map(d => d.quantidade);
+        ultimosDadosDashboard = { categorias, valores };
+
+        const temaOpts = obterOpcoesTemaGrafico();
 
         if (!dashboardChart) {
             dashboardChart = new ApexCharts(document.querySelector('#chartAgendamentos7Dias'), {
-                chart: { type: 'bar', height: 260, toolbar: { show: false } },
+                chart: { type: 'bar', height: 250, toolbar: { show: false }, background: 'transparent' },
                 series: [{ name: 'Agendamentos', data: valores }],
-                xaxis: { categories: categorias },
-                colors: ['#6f42c1'],
+                plotOptions: { bar: { borderRadius: 6, columnWidth: '48%' } },
+                xaxis: { categories: categorias, labels: temaOpts.xaxis.labels },
+                yaxis: { forceNiceScale: true, labels: temaOpts.yaxis.labels },
+                grid: temaOpts.grid,
+                colors: temaOpts.colors,
                 dataLabels: { enabled: true },
-                theme: { mode: 'dark' }
+                theme: temaOpts.theme
             });
             dashboardChart.render();
         } else {
-            dashboardChart.updateOptions({ xaxis: { categories: categorias } });
+            dashboardChart.updateOptions({
+                ...temaOpts,
+                xaxis: { categories: categorias, labels: temaOpts.xaxis.labels }
+            });
             dashboardChart.updateSeries([{ name: 'Agendamentos', data: valores }]);
         }
     } catch (erro) {
-        console.error(erro);
+        await tratarSessaoExpiradaSeNecessario(erro);
     }
 }
 
-async function carregarSolicitacoesPendentes() {
-    const body = $('#adminSolicitacoesBody');
-    body.html('<tr><td colspan="7" class="text-muted">Carregando...</td></tr>');
+/* ===== Solicitações Pendentes + Agenda do Dia ===== */
+async function carregarAgendamentosEInsights(silencioso = false) {
+    const solicitacoesBody = $('#adminSolicitacoesBody');
+    const agendaBody = $('#adminAgendaBody');
+    const dataSelecionada = $('#filtroDataAgenda').val();
+
+    if (!silencioso) {
+        solicitacoesBody.html('<tr><td colspan="7" class="text-muted">Carregando...</td></tr>');
+        agendaBody.html('<tr><td colspan="7" class="text-muted">Carregando...</td></tr>');
+    }
 
     try {
         const agendamentos = await Agendamentos_Listar();
+
         const pendentes = (agendamentos || [])
             .filter(item => Number(item.statusAgendamento) === 1)
             .sort(function (a, b) {
                 const dataA = String(a.dataAgendamento || '').slice(0, 10);
                 const dataB = String(b.dataAgendamento || '').slice(0, 10);
                 const cmpData = dataA.localeCompare(dataB);
-                return cmpData !== 0 ? cmpData : formatTimeValue(a.horarioAgendamento).localeCompare(formatTimeValue(b.horarioAgendamento));
+                return cmpData !== 0
+                    ? cmpData
+                    : formatTimeValue(a.horarioAgendamento).localeCompare(formatTimeValue(b.horarioAgendamento));
             });
 
-        if (pendentes.length === 0) {
-            body.html('<tr><td colspan="7" class="text-muted">Nenhuma solicitação pendente.</td></tr>');
-            return;
-        }
-
-        body.empty();
-        pendentes.forEach(function (item) {
-            const { id, dataAgendamento, horarioAgendamento, clientes = {}, servicos = {}, funcionario } = item;
-
-            const fotoHtml = clientes.fotoPerfil
-                ? `<img src="data:image/jpeg;base64,${clientes.fotoPerfil}" class="rounded-circle me-2" style="width: 30px; height: 30px; object-fit: cover;" />`
-                : `<div class="rounded-circle bg-secondary text-light d-inline-flex align-items-center justify-content-center me-2" style="width: 30px; height: 30px; font-size: 0.6rem;"><i class="bi bi-person"></i></div>`;
-
-            body.append(`
-                <tr>
-                    <td>${formatDateBr(String(dataAgendamento).slice(0, 10))}</td>
-                    <td>${formatTimeValue(horarioAgendamento)}</td>
-                    <td class="d-flex align-items-center">${fotoHtml}${escapeHtml(clientes.nome || '-')}</td>
-                    <td>${escapeHtml(clientes.numeroTelefone || '-')}</td>
-                    <td>${escapeHtml(servicos.nome || '-')}</td>
-                    <td>${escapeHtml(funcionario?.nome || '-')}</td>
-                    <td>
-                        <button type="button" class="btn btn-sm btn-success"
-                                data-aprovar-solicitacao-id="${id}">
-                            Aprovar solicitação
-                        </button>
-                    </td>
-                </tr>
-            `);
-        });
-
-        $('[data-aprovar-solicitacao-id]').off('click').on('click', async function () {
-            await abrirAprovacaoSolicitacao(Number($(this).data('aprovar-solicitacao-id')), $(this));
-        });
-    } catch {
-        body.html('<tr><td colspan="7" class="text-danger">Erro ao carregar solicitações pendentes.</td></tr>');
-    }
-}
-
-async function carregarAgendaDoDia() {
-    const dataSelecionada = $('#filtroDataAgenda').val();
-    const body = $('#adminAgendaBody');
-    body.html('<tr><td colspan="6" class="text-muted">Carregando...</td></tr>');
-
-    try {
-        const [agendamentos, servicos] = await Promise.all([
-            Agendamentos_Listar(),
-            Servicos_ListarTodos()
-        ]);
-
-        const filtrados = (agendamentos || [])
+        const agendaDoDia = (agendamentos || [])
             .filter(item => String(item.dataAgendamento || '').slice(0, 10) === dataSelecionada
                 && Number(item.statusAgendamento) !== 1)
             .sort((a, b) => formatTimeValue(a.horarioAgendamento).localeCompare(formatTimeValue(b.horarioAgendamento)));
 
-        atualizarInsights(filtrados, servicos || []);
-
-        if (filtrados.length === 0) {
-            body.html('<tr><td colspan="6" class="text-muted">Nenhum agendamento encontrado para esta data.</td></tr>');
-            return;
-        }
-
-        body.empty();
-        filtrados.forEach(function (item) {
-            const { horarioAgendamento, statusAgendamento, clientes = {}, servicos: svc = {}, funcionario } = item;
-
-            body.append(`
-                <tr>
-                    <td>${formatTimeValue(horarioAgendamento)}</td>
-                    <td>${escapeHtml(clientes.nome || '-')}</td>
-                    <td>${escapeHtml(clientes.numeroTelefone || '-')}</td>
-                    <td>${escapeHtml(svc.nome || '-')}</td>
-                    <td>${escapeHtml(funcionario?.nome || '-')}</td>
-                    <td>${formatarStatus(statusAgendamento)}</td>
-                </tr>
-            `);
-        });
-    } catch {
-        body.html('<tr><td colspan="6" class="text-danger">Erro ao carregar agendamentos.</td></tr>');
+        atualizarInsightsAgendamentos(pendentes, agendaDoDia);
+        renderizarSolicitacoesPendentes(solicitacoesBody, pendentes);
+        renderizarAgendaDoDia(agendaBody, agendaDoDia);
+    } catch (erro) {
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        solicitacoesBody.html('<tr><td colspan="7" class="text-danger">Erro ao carregar solicitações pendentes.</td></tr>');
+        agendaBody.html('<tr><td colspan="7" class="text-danger">Erro ao carregar agendamentos.</td></tr>');
     }
 }
 
-function atualizarInsights(agendamentosDia, servicos) {
+function atualizarInsightsAgendamentos(pendentes, agendamentosDia) {
     const agora = new Date();
     const data = $('#filtroDataAgenda').val();
 
-    const proximos = (agendamentosDia || []).filter(function (item) {
+    const ativosDia = (agendamentosDia || []).filter(item => Number(item.statusAgendamento) !== 3);
+    const proximos = ativosDia.filter(function (item) {
         const horario = formatTimeValue(item.horarioAgendamento);
         if (!horario || !data) return false;
         return new Date(`${data}T${horario}:00`) >= agora;
     });
 
-    const ativos = (servicos || []).filter(item => Boolean(item.ativo));
-
-    $('#insightAgendamentosHoje').text(String((agendamentosDia || []).length));
+    $('#insightPendentes').text(String((pendentes || []).length));
+    $('#insightAgendamentosHoje').text(String(ativosDia.length));
     $('#insightProximosClientes').text(String(proximos.length));
-    $('#insightServicosAtivos').text(String(ativos.length));
 }
 
+function renderizarSolicitacoesPendentes(body, pendentes) {
+    if (!pendentes || pendentes.length === 0) {
+        body.html('<tr><td colspan="7" class="text-muted">Nenhuma solicitação pendente.</td></tr>');
+        return;
+    }
+
+    body.empty();
+    pendentes.forEach(function (item) {
+        const { id, dataAgendamento, horarioAgendamento, observacao, clientes = {}, servicos = {}, funcionario } = item;
+        const obsHtml = observacao ? `<div class="small text-muted">${escapeHtml(observacao)}</div>` : '';
+
+        body.append(`
+            <tr>
+                <td class="text-nowrap">${formatDateBr(String(dataAgendamento).slice(0, 10))}</td>
+                <td class="text-nowrap">${formatTimeValue(horarioAgendamento)}</td>
+                <td>
+                    <div class="d-flex align-items-center gap-2">
+                        ${renderAvatarHtml(clientes.fotoPerfil, clientes.nome, 30)}
+                        <div>
+                            <div>${escapeHtml(clientes.nome || '-')}</div>
+                            ${obsHtml}
+                        </div>
+                    </div>
+                </td>
+                <td class="text-nowrap">${escapeHtml(formatPhoneBr(clientes.numeroTelefone) || clientes.numeroTelefone || '-')}</td>
+                <td>${escapeHtml(servicos.nome || '-')}</td>
+                <td>${escapeHtml(funcionario?.nome || '-')}</td>
+                <td>
+                    <div class="d-flex gap-1 flex-wrap">
+                        <button type="button" class="btn btn-sm btn-success" data-aprovar-solicitacao-id="${id}">
+                            Aprovar
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" data-cancelar-agendamento-id="${id}" data-origem="solicitacao">
+                            Recusar
+                        </button>
+                    </div>
+                </td>
+            </tr>
+        `);
+    });
+
+    $('[data-aprovar-solicitacao-id]').off('click').on('click', async function () {
+        await abrirAprovacaoSolicitacao(Number($(this).data('aprovar-solicitacao-id')), $(this));
+    });
+
+    $('[data-cancelar-agendamento-id]').off('click').on('click', async function () {
+        const id = Number($(this).data('cancelar-agendamento-id'));
+        const origem = $(this).data('origem');
+        await cancelarAgendamentoAdmin(id, origem === 'solicitacao', $(this));
+    });
+}
+
+function renderizarAgendaDoDia(body, filtrados) {
+    if (!filtrados || filtrados.length === 0) {
+        body.html('<tr><td colspan="7" class="text-muted">Nenhum agendamento encontrado para esta data.</td></tr>');
+        return;
+    }
+
+    body.empty();
+    filtrados.forEach(function (item) {
+        const { id, horarioAgendamento, statusAgendamento, observacao, clientes = {}, servicos: svc = {}, funcionario } = item;
+        const cancelado = Number(statusAgendamento) === 3;
+        const obsHtml = observacao ? `<div class="small text-muted">${escapeHtml(observacao)}</div>` : '';
+
+        body.append(`
+            <tr>
+                <td class="text-nowrap">${formatTimeValue(horarioAgendamento)}</td>
+                <td>
+                    <div class="d-flex align-items-center gap-2">
+                        ${renderAvatarHtml(clientes.fotoPerfil, clientes.nome, 30)}
+                        <div>
+                            <div>${escapeHtml(clientes.nome || '-')}</div>
+                            ${obsHtml}
+                        </div>
+                    </div>
+                </td>
+                <td class="text-nowrap">${escapeHtml(formatPhoneBr(clientes.numeroTelefone) || clientes.numeroTelefone || '-')}</td>
+                <td>${escapeHtml(svc.nome || '-')}</td>
+                <td>${escapeHtml(funcionario?.nome || '-')}</td>
+                <td>${renderStatusBadge(statusAgendamento)}</td>
+                <td>
+                    ${cancelado
+                        ? '<span class="text-muted small">—</span>'
+                        : `<button type="button" class="btn btn-sm btn-outline-danger" data-cancelar-agendamento-id="${id}" data-origem="agenda">Cancelar</button>`}
+                </td>
+            </tr>
+        `);
+    });
+
+    $('[data-cancelar-agendamento-id]').off('click').on('click', async function () {
+        const id = Number($(this).data('cancelar-agendamento-id'));
+        const origem = $(this).data('origem');
+        await cancelarAgendamentoAdmin(id, origem === 'solicitacao', $(this));
+    });
+}
+
+async function abrirAprovacaoSolicitacao(id, $botao) {
+    if (operacoesAgendamentoEmAndamento.has(id)) {
+        return;
+    }
+
+    operacoesAgendamentoEmAndamento.add(id);
+    $botao?.prop('disabled', true).text('Aprovando...');
+
+    try {
+        const resposta = await Agendamentos_AprovarSolicitacao(id);
+        const linkWhatsapp = resposta?.dados?.url || resposta?.url || (typeof resposta === 'string' ? resposta : null);
+
+        await Promise.all([carregarPainel(true), carregarHorariosManual()]);
+
+        const novaAba = linkWhatsapp ? window.open(linkWhatsapp, '_blank', 'noopener,noreferrer') : null;
+
+        if (linkWhatsapp && !novaAba && window.Swal) {
+            await Swal.fire({
+                icon: 'success',
+                title: 'Solicitação aprovada!',
+                html: `<p class="mb-3">O navegador bloqueou a abertura automática do WhatsApp. Clique no botão abaixo para enviar a confirmação ao cliente.</p>
+                       <a href="${escapeHtml(linkWhatsapp)}" target="_blank" rel="noopener noreferrer" class="btn btn-success">Abrir WhatsApp</a>`,
+                confirmButtonText: 'Fechar',
+                customClass: { popup: 'barber-swal' }
+            });
+        } else {
+            await alertaRetorno(resposta, 'Solicitação aprovada com sucesso!');
+        }
+    } catch (erro) {
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        await alertaRetornoErro(erro, 'Não foi possível aprovar a solicitação.');
+    } finally {
+        operacoesAgendamentoEmAndamento.delete(id);
+        $botao?.prop('disabled', false).text('Aprovar');
+    }
+}
+
+async function cancelarAgendamentoAdmin(id, ehSolicitacao, $botao) {
+    if (operacoesAgendamentoEmAndamento.has(id)) {
+        return;
+    }
+
+    const confirmado = await alertaConfirmacao({
+        titulo: ehSolicitacao ? 'Recusar solicitação' : 'Cancelar agendamento',
+        texto: ehSolicitacao
+            ? 'Deseja recusar esta solicitação? O horário ficará livre novamente.'
+            : 'Deseja cancelar este agendamento? O horário ficará livre novamente.',
+        textoConfirmar: ehSolicitacao ? 'Recusar' : 'Cancelar agendamento',
+        perigoso: true
+    });
+
+    if (!confirmado) {
+        return;
+    }
+
+    operacoesAgendamentoEmAndamento.add(id);
+    $botao?.prop('disabled', true).text('Aguarde...');
+
+    try {
+        const resposta = await Agendamentos_Cancelar(id);
+        await Promise.all([carregarPainel(true), carregarHorariosManual()]);
+        await alertaRetorno(resposta, 'Agendamento cancelado com sucesso.');
+    } catch (erro) {
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        await alertaRetornoErro(erro, 'Não foi possível cancelar o agendamento.');
+    } finally {
+        operacoesAgendamentoEmAndamento.delete(id);
+        $botao?.prop('disabled', false).text(ehSolicitacao ? 'Recusar' : 'Cancelar');
+    }
+}
+
+/* ===== Agendamento Manual ===== */
 async function carregarServicosParaManual() {
     const seletor = $('#manualServico');
     try {
@@ -520,80 +777,68 @@ async function carregarHorariosManual() {
 }
 
 async function criarAgendamentoManual() {
+    const $btn = $('#btnSalvarManual');
+    const horarioVal = $('#manualHorario').val();
     const payload = {
         nomeCliente: $('#manualNomeCliente').val().trim(),
         numeroTelefoneCliente: $('#manualTelefoneCliente').val().trim() || null,
         servicoId: Number($('#manualServico').val()),
         funcionarioId: Number($('#manualFuncionario').val()),
         dataAgendamento: $('#manualData').val(),
-        horarioAgendamento: $('#manualHorario').val(),
+        horarioAgendamento: horarioVal && horarioVal.length === 5 ? `${horarioVal}:00` : horarioVal,
         observacao: $('#manualObservacao').val().trim() || null
     };
 
     if (!payload.nomeCliente || !payload.servicoId || !payload.funcionarioId || !payload.dataAgendamento || !payload.horarioAgendamento) {
-        exibirMensagem('#adminManualMensagem', 'Preencha nome, data, serviço, funcionário e horário.', false);
+        await alertaAviso('Preencha nome, data, serviço, funcionário e horário.');
         return;
     }
 
     try {
-        await Agendamentos_IncluirManual(payload);
-        exibirMensagem('#adminManualMensagem', 'Agendamento manual salvo com sucesso.', true);
+        $btn.prop('disabled', true).text('Salvando...');
+        const resposta = await Agendamentos_IncluirManual(payload);
+
         $('#agendamentoManualForm')[0].reset();
         $('#manualData').val(formatDateIso(new Date()));
-        await carregarPainel();
+        $('#manualHorario').empty().append('<option value="">Selecione...</option>');
+
+        await Promise.all([carregarPainel(true), carregarHorariosManual()]);
+        await alertaRetorno(resposta, 'Agendamento manual salvo com sucesso.');
     } catch (erro) {
-        exibirMensagem('#adminManualMensagem', erro.responseJSON || erro.responseText || 'Não foi possível salvar o agendamento manual.', false);
-    }
-}
-
-async function abrirAprovacaoSolicitacao(id, $botao) {
-    if (aprovacoesEmAndamento.has(id)) {
-        return;
-    }
-
-    aprovacoesEmAndamento.add(id);
-    $botao?.prop('disabled', true).text('Aprovando...');
-
-    try {
-        const resposta = await Agendamentos_AprovarSolicitacao(id);
-        const linkWhatsapp = resposta.url ? resposta.url : resposta;
-
-        const novaAba = window.open(linkWhatsapp, '_blank');
-
-        if (!novaAba) {
-            exibirMensagem('#adminMensagem', 'Permita pop-ups para abrir o WhatsApp e concluir a aprovação.', false);
-            return;
-        }
-
-        window.setTimeout(async () => await carregarPainel(), 1200);
-    } catch (erro) {
-        exibirMensagem('#adminMensagem', erro.responseJSON || erro.responseText || 'Não foi possível aprovar a solicitação.', false);
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        await carregarHorariosManual();
+        await alertaRetornoErro(erro, 'Não foi possível salvar o agendamento manual.');
     } finally {
-        aprovacoesEmAndamento.delete(id);
-        $botao?.prop('disabled', false).text('Aprovar solicitação');
+        $btn.prop('disabled', false).text('Salvar agendamento manual');
     }
 }
 
+/* ===== Parâmetros ===== */
 async function carregarParametros() {
     try {
         const p = await Parametros_Obter();
         $('#paramHorarioAbertura').val(formatTimeValue(p.horarioAbertura));
         $('#paramHorarioFechamento').val(formatTimeValue(p.horarioFechamento));
         $('#paramDiasFuncionamento').val(String(p.diasFuncionamento ?? 2));
-        $('#paramTelefonePrincipal').val(p.telefonePrincipal || '');
-        $('#paramTelefoneSecundario').val(p.telefoneSecundario || '');
+        $('#paramTelefonePrincipal').val(formatPhoneBr(p.telefonePrincipal || '') || p.telefonePrincipal || '');
+        $('#paramTelefoneSecundario').val(formatPhoneBr(p.telefoneSecundario || '') || p.telefoneSecundario || '');
         $('#paramLocalizacao').val(p.localizacao || '');
 
         datasFolga = [...new Set((p.datasFolgaFeriado || []).map(x => String(x).slice(0, 10)))].sort();
         renderizarFolgas();
-    } catch {
-        exibirMensagem('#adminParametrosMensagem', 'Não foi possível carregar os parâmetros.', false);
+    } catch (erro) {
+        await alertaRetornoErro(erro, 'Não foi possível carregar os parâmetros.');
     }
 }
 
 function adicionarFolga() {
     const data = $('#paramDataFolga').val();
-    if (!data || datasFolga.includes(data)) {
+    if (!data) {
+        alertaAviso('Selecione uma data para adicionar como folga/feriado.');
+        return;
+    }
+    if (datasFolga.includes(data)) {
+        alertaAviso('Esta data já está na lista de folgas/feriados.');
         return;
     }
     datasFolga = [...datasFolga, data].sort();
@@ -611,17 +856,17 @@ function renderizarFolgas() {
     container.empty();
 
     if (datasFolga.length === 0) {
-        container.append('<span class="text-muted">Nenhuma folga/feriado cadastrado.</span>');
+        container.append('<span class="text-muted small">Nenhuma folga/feriado cadastrado.</span>');
         return;
     }
 
     datasFolga.forEach(function (data) {
         container.append(`
-            <span class="badge text-bg-secondary folga-badge">
+            <span class="folga-badge">
                 ${formatDateBr(data)}
-                <button type="button" class="btn-close btn-close-white ms-2"
-                        aria-label="Remover"
-                        data-folga-remove="${escapeHtml(data)}"></button>
+                <button type="button" class="folga-badge__remove"
+                        aria-label="Remover data"
+                        data-folga-remove="${escapeHtml(data)}">&times;</button>
             </span>
         `);
     });
@@ -632,17 +877,18 @@ function renderizarFolgas() {
 }
 
 async function salvarParametros() {
+    const $btn = $('#btnSalvarParametros');
     const horarioAbertura = $('#paramHorarioAbertura').val();
     const horarioFechamento = $('#paramHorarioFechamento').val();
     const telefonePrincipal = $('#paramTelefonePrincipal').val().trim();
 
     if (!horarioAbertura || !horarioFechamento) {
-        exibirMensagem('#adminParametrosMensagem', 'Preencha abertura e fechamento.', false);
+        await alertaAviso('Preencha os horários de abertura e fechamento.');
         return;
     }
 
     if (!telefonePrincipal) {
-        exibirMensagem('#adminParametrosMensagem', 'Informe o telefone principal.', false);
+        await alertaAviso('Informe o telefone principal.');
         return;
     }
 
@@ -657,11 +903,15 @@ async function salvarParametros() {
     };
 
     try {
-        await Parametros_Salvar(payload);
-        exibirMensagem('#adminParametrosMensagem', 'Parâmetros salvos com sucesso.', true);
-        await carregarPainel();
+        $btn.prop('disabled', true).text('Salvando...');
+        const resposta = await Parametros_Salvar(payload);
+        await Promise.all([carregarParametros(), carregarHorariosManual(), carregarPainel(true)]);
+        await alertaRetorno(resposta, 'Parâmetros salvos com sucesso.');
     } catch (erro) {
-        exibirMensagem('#adminParametrosMensagem', erro.responseJSON || erro.responseText || 'Não foi possível salvar os parâmetros.', false);
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        await alertaRetornoErro(erro, 'Não foi possível salvar os parâmetros.');
+    } finally {
+        $btn.prop('disabled', false).text('Salvar parâmetros');
     }
 }
 
@@ -671,7 +921,10 @@ function prepararDatasPadrao() {
     $('#manualData').val(hoje);
 }
 
-function formatarStatus(status) {
-    const map = { 1: 'Pendente', 2: 'Aprovado', 3: 'Cancelado' };
-    return map[Number(status)] ?? 'Desconhecido';
+function renderStatusBadge(status) {
+    const num = Number(status);
+    if (num === 1) return '<span class="status-badge status-badge--pendente">Pendente</span>';
+    if (num === 2) return '<span class="status-badge status-badge--aprovado">Aprovado</span>';
+    if (num === 3) return '<span class="status-badge status-badge--cancelado">Cancelado</span>';
+    return '<span class="status-badge">Desconhecido</span>';
 }

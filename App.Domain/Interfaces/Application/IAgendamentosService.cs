@@ -10,4 +10,5 @@ public interface IAgendamentosService
     void Incluir(CriarAgendamentoRequest request);
     void IncluirManual(CriarAgendamentoManualRequestDTO requestDto);
     string AprovarSolicitacao(int id);
+    void Cancelar(int id);
 }

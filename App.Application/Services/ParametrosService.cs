@@ -1,4 +1,5 @@
-﻿using App.Domain.DTO;
+﻿using App.Common;
+using App.Domain.DTO;
 using App.Domain.Entities;
 using App.Domain.Enums;
 using App.Domain.Interfaces.Application;
@@ -13,14 +14,16 @@ public class ParametrosService : IParametrosService
 
     private readonly IRepositoryBase<Parametros> _parametrosRepository;
     private readonly IRepositoryBase<FolgasFeriados> _folgaFeriadoRepository;
+    private readonly IUnitOfWork _unitOfWork;
 
     public ParametrosService(
         IRepositoryBase<Parametros> parametrosRepository,
-        IRepositoryBase<FolgasFeriados> folgaFeriadoRepository
-    )
+        IRepositoryBase<FolgasFeriados> folgaFeriadoRepository,
+        IUnitOfWork unitOfWork)
     {
         _parametrosRepository = parametrosRepository;
         _folgaFeriadoRepository = folgaFeriadoRepository;
+        _unitOfWork = unitOfWork;
     }
 
     public ParametrosResponseDTO Obter()
@@ -75,14 +78,20 @@ public class ParametrosService : IParametrosService
 
     public void Salvar(SalvarParametrosRequestDTO requestDto)
     {
-        if (requestDto.HorarioAbertura == TimeSpan.Zero)
+        if (requestDto.HorarioAbertura <= TimeSpan.Zero || requestDto.HorarioAbertura >= TimeSpan.FromDays(1))
         {
             throw new InvalidOperationException("Informe um horário de abertura válido.");
         }
 
-        if (requestDto.HorarioFechamento is not null && requestDto.HorarioFechamento <= requestDto.HorarioAbertura)
+        if (requestDto.HorarioFechamento is not null
+            && (requestDto.HorarioFechamento <= requestDto.HorarioAbertura || requestDto.HorarioFechamento >= TimeSpan.FromDays(1)))
         {
             throw new InvalidOperationException("O horário de fechamento deve ser maior que o horário de abertura.");
+        }
+
+        if (!Enum.IsDefined(typeof(DiasFuncionamentoEnum), requestDto.DiasFuncionamento))
+        {
+            throw new InvalidOperationException("Dias de funcionamento inválidos.");
         }
 
         if (string.IsNullOrWhiteSpace(requestDto.TelefonePrincipal))
@@ -90,33 +99,56 @@ public class ParametrosService : IParametrosService
             throw new InvalidOperationException("Informe o telefone principal.");
         }
 
-        var parametros = _parametrosRepository.Query(x => true).FirstOrDefault();
-        if (parametros is null)
+        var telefonePrincipalDigits = TextoHelper.NormalizarTelefone(requestDto.TelefonePrincipal);
+        if (string.IsNullOrWhiteSpace(telefonePrincipalDigits) || telefonePrincipalDigits.Length < 10 || telefonePrincipalDigits.Length > 15)
         {
-            parametros = new Parametros
-            {
-                HorarioAbertura = requestDto.HorarioAbertura,
-                HorarioFechamento = requestDto.HorarioFechamento,
-                DiasFuncionamento = requestDto.DiasFuncionamento,
-                TelefonePrincipal = requestDto.TelefonePrincipal.Trim(),
-                TelefoneSecundario = string.IsNullOrWhiteSpace(requestDto.TelefoneSecundario) ? null : requestDto.TelefoneSecundario.Trim(),
-                Localizacao = string.IsNullOrWhiteSpace(requestDto.Localizacao) ? null : requestDto.Localizacao.Trim()
-            };
-            _parametrosRepository.Insert(parametros);
-        }
-        else
-        {
-            parametros.HorarioAbertura = requestDto.HorarioAbertura;
-            parametros.HorarioFechamento = requestDto.HorarioFechamento;
-            parametros.DiasFuncionamento = requestDto.DiasFuncionamento;
-            parametros.TelefonePrincipal = requestDto.TelefonePrincipal.Trim();
-            parametros.TelefoneSecundario = string.IsNullOrWhiteSpace(requestDto.TelefoneSecundario) ? null : requestDto.TelefoneSecundario.Trim();
-            parametros.Localizacao = string.IsNullOrWhiteSpace(requestDto.Localizacao) ? null : requestDto.Localizacao.Trim();
-            _parametrosRepository.Update(parametros);
+            throw new InvalidOperationException("Informe um telefone principal válido.");
         }
 
-        SincronizarFolgas(parametros.Id, requestDto.DatasFolgaFeriado);
+        if (!string.IsNullOrWhiteSpace(requestDto.Localizacao) && requestDto.Localizacao.Trim().Length > 300)
+        {
+            throw new InvalidOperationException("A localização deve ter no máximo 300 caracteres.");
+        }
+
+        _unitOfWork.ExecuteInTransaction(() =>
+        {
+            var parametrosIdExistente = _parametrosRepository
+                .Query(x => true)
+                .Select(x => (int?)x.Id)
+                .FirstOrDefault();
+
+            Parametros parametros;
+            if (parametrosIdExistente is null)
+            {
+                parametros = new Parametros
+                {
+                    HorarioAbertura = requestDto.HorarioAbertura,
+                    HorarioFechamento = requestDto.HorarioFechamento,
+                    DiasFuncionamento = requestDto.DiasFuncionamento,
+                    TelefonePrincipal = requestDto.TelefonePrincipal.Trim(),
+                    TelefoneSecundario = string.IsNullOrWhiteSpace(requestDto.TelefoneSecundario) ? null : requestDto.TelefoneSecundario.Trim(),
+                    Localizacao = string.IsNullOrWhiteSpace(requestDto.Localizacao) ? null : requestDto.Localizacao.Trim()
+                };
+                _parametrosRepository.Insert(parametros);
+            }
+            else
+            {
+                parametros = _parametrosRepository.FindById(parametrosIdExistente.Value)
+                             ?? throw new InvalidOperationException("Parâmetros não encontrados.");
+
+                parametros.HorarioAbertura = requestDto.HorarioAbertura;
+                parametros.HorarioFechamento = requestDto.HorarioFechamento;
+                parametros.DiasFuncionamento = requestDto.DiasFuncionamento;
+                parametros.TelefonePrincipal = requestDto.TelefonePrincipal.Trim();
+                parametros.TelefoneSecundario = string.IsNullOrWhiteSpace(requestDto.TelefoneSecundario) ? null : requestDto.TelefoneSecundario.Trim();
+                parametros.Localizacao = string.IsNullOrWhiteSpace(requestDto.Localizacao) ? null : requestDto.Localizacao.Trim();
+                _parametrosRepository.Update(parametros);
+            }
+
+            SincronizarFolgas(parametros.Id, requestDto.DatasFolgaFeriado);
+        });
     }
+
     private void SincronizarFolgas(int parametrosId, IEnumerable<DateTime>? datasRequest)
     {
         var datasDesejadas = (datasRequest ?? [])
@@ -128,23 +160,31 @@ public class ParametrosService : IParametrosService
             .Query(x => x.ParametrosId == parametrosId)
             .ToList();
 
-        var paraRemover = folgasAtuais.Where(x => !datasDesejadas.Contains(x.Data.Date)).ToList();
-        foreach (var folga in paraRemover)
+        var paraRemover = folgasAtuais
+            .Where(x => !datasDesejadas.Contains(x.Data.Date))
+            .Select(x => _folgaFeriadoRepository.FindById(x.Id))
+            .Where(x => x is not null)
+            .Cast<FolgasFeriados>()
+            .ToList();
+
+        if (paraRemover.Count > 0)
         {
-            _folgaFeriadoRepository.Remove(folga);
+            _folgaFeriadoRepository.RemoveRange(paraRemover);
         }
 
         var datasExistentes = folgasAtuais.Select(x => x.Data.Date).ToHashSet();
-        var paraInserir = datasDesejadas.Where(x => !datasExistentes.Contains(x)).ToList();
-        foreach (var data in paraInserir)
-        {
-            var objetoFolgaFeriado = new FolgasFeriados
+        var paraInserir = datasDesejadas
+            .Where(x => !datasExistentes.Contains(x))
+            .Select(data => new FolgasFeriados
             {
                 ParametrosId = parametrosId,
                 Data = data
-            };
+            })
+            .ToList();
 
-            _folgaFeriadoRepository.Insert(objetoFolgaFeriado);
+        if (paraInserir.Count > 0)
+        {
+            _folgaFeriadoRepository.InsertRange(paraInserir);
         }
     }
 }

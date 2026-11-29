@@ -19,18 +19,17 @@ async function fazerLogin() {
     const senha = $('#loginSenha').val().trim();
 
     if (!usuario || !senha) {
-        exibirMensagem('#mensagemAuth', 'Informe usuário e senha.', false);
+        await alertaAviso('Informe usuário e senha.');
         return;
     }
 
     try {
-        $btn.prop('disabled', true);
+        $btn.prop('disabled', true).text('Entrando...');
         await autenticarERedirecionar(usuario, senha);
     } catch (erro) {
-        const mensagem = erro.responseJSON || erro.responseText || 'Não foi possível realizar o login.';
-        exibirMensagem('#mensagemAuth', mensagem, false);
+        await alertaRetornoErro(erro, 'Não foi possível realizar o login.');
     } finally {
-        $btn.prop('disabled', false);
+        $btn.prop('disabled', false).text('Entrar');
     }
 }
 
@@ -58,27 +57,31 @@ async function criarConta() {
     };
 
     if (!payload.nome || !payload.numeroTelefone || !payload.senha) {
-        exibirMensagem('#mensagemAuth', 'Preencha os campos obrigatórios para criar sua conta.', false);
+        await alertaAviso('Preencha todos os campos obrigatórios para criar sua conta.');
+        return;
+    }
+
+    if (payload.senha.length < 6) {
+        await alertaAviso('A senha deve ter pelo menos 6 caracteres.');
         return;
     }
 
     try {
-        $btn.prop('disabled', true);
+        $btn.prop('disabled', true).text('Criando conta...');
         await Usuarios_Cadastrar(payload);
 
         try {
             await autenticarERedirecionar(payload.nome, payload.senha);
         } catch {
-            exibirMensagem('#mensagemAuth', 'Conta criada com sucesso! Faça seu login.', true);
+            await alertaSucesso('Conta criada com sucesso! Faça seu login para continuar.');
             $('#login-tab').trigger('click');
             $('#loginUsuario').val(payload.nome);
             $('#loginSenha').val('').trigger('focus');
         }
     } catch (erro) {
-        const mensagem = erro.responseJSON || erro.responseText || 'Não foi possível concluir o cadastro.';
-        exibirMensagem('#mensagemAuth', mensagem, false);
+        await alertaRetornoErro(erro, 'Não foi possível concluir o cadastro.');
     } finally {
-        $btn.prop('disabled', false);
+        $btn.prop('disabled', false).text('Criar conta');
     }
 }
 

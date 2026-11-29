@@ -1,9 +1,9 @@
 async function Funcionarios_Listar() {
-    return Get('Funcionarios/Listar');
+    return extrairDadosRetorno(await Get('Funcionarios/Listar'));
 }
 
 async function Funcionarios_ListarAtivos() {
-    return Get('Funcionarios/ListarAtivos');
+    return extrairDadosRetorno(await Get('Funcionarios/ListarAtivos'));
 }
 
 async function Funcionarios_Cadastrar(payload) {
@@ -11,5 +11,5 @@ async function Funcionarios_Cadastrar(payload) {
 }
 
 async function Funcionarios_AlterarStatus(id, ativo) {
-    return Post(`Funcionarios/AlterarStatus?id=${id}&ativo=${ativo}`);
+    return Post(`Funcionarios/AlterarStatus?id=${encodeURIComponent(id)}&ativo=${encodeURIComponent(ativo)}`);
 }

@@ -3,52 +3,61 @@
 @{
     ViewData["Title"] = "Meu Perfil";
 }
-<div class="container py-5">
-    <h2 class="mb-4">Meu Perfil</h2>
-    <div class="row">
-        <div class="col-md-4">
-            <div class="card p-3 text-center mb-4 glass-card">
-                <div id="fotoContainer" class="rounded-circle mx-auto mb-3 d-flex align-items-center justify-content-center bg-secondary text-light" style="width: 150px; height: 150px; object-fit: cover; font-size: 0.9rem; overflow: hidden;">
-                    <span id="txtSemFoto">Nenhuma foto cadastrada</span>
-                    <img id="imgPerfil" src="" class="w-100 h-100 d-none" style="object-fit:cover" />
+
+<section class="container py-4 py-md-5">
+    <div class="section-head">
+        <span class="section-tag">Conta</span>
+        <h1 class="h2 mb-1">Meu Perfil</h1>
+        <p class="mb-0">Atualize sua foto, seus dados de contato e seus agendamentos fixos.</p>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-12 col-lg-4">
+            <div class="glass-card text-center h-100 d-flex flex-column justify-content-between">
+                <div>
+                    <div id="fotoContainer" class="profile-avatar-frame"></div>
+                    <h5 id="perfilNomeResumo" class="mb-1"></h5>
+                    <p class="small text-muted mb-3">PNG, JPG ou WebP — ajuste o recorte antes de salvar.</p>
                 </div>
-                <form id="formFotoPerfil">
-                    <input type="file" id="inputFoto" class="form-control mb-2" accept=".png, .jpg, .jpeg" required />
-                    <button type="submit" class="btn btn-outline-light w-100">Atualizar Foto</button>
-                </form>
-                <div id="msgFoto" class="mt-2 text-info"></div>
+
+                <div>
+                    <input type="file" id="inputFoto" class="d-none" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" />
+                    <button type="button" id="btnEscolherFoto" class="btn btn-primary w-100">
+                        Alterar foto de perfil
+                    </button>
+                </div>
             </div>
         </div>
-        <div class="col-md-8">
-            <div class="card p-4 glass-card mb-4">
-                <h4 class="mb-3 text-light">Meus Dados</h4>
+
+        <div class="col-12 col-lg-8 d-flex flex-column gap-4">
+            <div class="glass-card">
+                <h4 class="mb-3">Meus Dados</h4>
                 <form id="formEditarPerfil" class="row g-3">
-                    <div class="col-md-6">
-                        <label class="form-label">Nome</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label" for="editarNome">Nome</label>
                         <input type="text" id="editarNome" class="form-control" maxlength="100" required />
                     </div>
-                    <div class="col-md-6">
-                        <label class="form-label">Telefone</label>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label" for="editarTelefone">Telefone</label>
                         <input type="text" id="editarTelefone" class="form-control" maxlength="20" placeholder="(55) 99999-9999" required />
                     </div>
-                    <div class="col-md-12">
-                        <button type="submit" class="btn btn-outline-light mt-2">Salvar alterações</button>
-                        <div id="msgEditarPerfil" class="mt-2 text-info"></div>
+                    <div class="col-12">
+                        <button type="submit" id="btnSalvarPerfil" class="btn btn-primary">Salvar alterações</button>
                     </div>
                 </form>
             </div>
 
-            <div class="card p-4 glass-card">
-                <h4 class="mb-3 text-light">Meus Horários Fixos</h4>
-                <p class="text-light text-opacity-75">Programe um agendamento para se repetir a cada X semanas. Ele será solicitado automaticamente todo domingo.</p>
-                
+            <div class="glass-card">
+                <h4 class="mb-2">Meus Horários Fixos</h4>
+                <p class="text-muted small mb-3">Programe um agendamento recorrente. Ele será solicitado automaticamente todo domingo.</p>
+
                 <form id="formHorarioFixo" class="row g-3 mb-4">
-                    <div class="col-md-4">
-                        <label class="form-label">Serviço</label>
+                    <div class="col-12 col-sm-6 col-md-4">
+                        <label class="form-label" for="hfServico">Serviço</label>
                         <select id="hfServico" class="form-select" required></select>
                     </div>
-                    <div class="col-md-4">
-                        <label class="form-label">Dia da Semana</label>
+                    <div class="col-12 col-sm-6 col-md-4">
+                        <label class="form-label" for="hfDiaSemana">Dia da Semana</label>
                         <select id="hfDiaSemana" class="form-select" required>
                             <option value="1">Segunda-feira</option>
                             <option value="2">Terça-feira</option>
@@ -59,23 +68,65 @@
                             <option value="0">Domingo</option>
                         </select>
                     </div>
-                    <div class="col-md-4">
-                        <label class="form-label">Horário</label>
+                    <div class="col-6 col-md-2">
+                        <label class="form-label" for="hfHorario">Horário</label>
                         <input type="time" id="hfHorario" class="form-control" required />
                     </div>
-                    <div class="col-md-4">
-                        <label class="form-label">Repetir a cada (Semanas)</label>
+                    <div class="col-6 col-md-2">
+                        <label class="form-label" for="hfSemanas">Semanas</label>
                         <input type="number" id="hfSemanas" class="form-control" min="1" max="52" value="1" required />
                     </div>
-                    <div class="col-md-12">
-                        <button type="submit" class="btn btn-success mt-2">Adicionar Horário Fixo</button>
-                        <div id="msgHf" class="mt-2 text-info"></div>
+                    <div class="col-12">
+                        <button type="submit" id="btnAdicionarHf" class="btn btn-primary">Adicionar horário fixo</button>
                     </div>
                 </form>
 
-                <h5 class="text-light">Lista de Horários</h5>
-                <ul class="list-group" id="listaHorariosFixos">
+                <h5 class="mb-3">Horários programados</h5>
+                <ul class="list-group list-group-theme" id="listaHorariosFixos">
+                    <li class="list-group-item text-muted">Carregando...</li>
                 </ul>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Modal de preview e recorte interativo da foto de perfil -->
+<div class="modal fade" id="modalRecorteFoto" tabindex="-1" aria-labelledby="modalRecorteFotoLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content cropper-modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalRecorteFotoLabel">Ajustar foto de perfil</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="cropper-stage-wrapper">
+                    <p class="small text-muted text-center mb-0">
+                        Arraste a imagem para posicionar e ajuste o zoom até enquadrar no círculo.
+                    </p>
+
+                    <div id="cropperStage" class="cropper-stage">
+                        <canvas id="cropperCanvas" width="320" height="320"></canvas>
+                    </div>
+
+                    <div class="cropper-controls">
+                        <div>
+                            <div class="d-flex justify-content-between small text-muted mb-1">
+                                <label for="cropperZoom">Zoom</label>
+                                <span id="cropperZoomValor">100%</span>
+                            </div>
+                            <input type="range" id="cropperZoom" class="form-range" min="1" max="3" step="0.02" value="1" />
+                        </div>
+
+                        <div class="d-flex gap-2 justify-content-center">
+                            <button type="button" id="btnGirarFoto" class="btn btn-outline-theme btn-sm">Girar 90°</button>
+                            <button type="button" id="btnResetarRecorte" class="btn btn-outline-theme btn-sm">Centralizar</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-theme" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" id="btnConfirmarFoto" class="btn btn-primary">Confirmar e salvar</button>
             </div>
         </div>
     </div>

@@ -16,11 +16,17 @@ public class RepositoryBase<TEntity> : IRepositoryBase<TEntity> where TEntity : 
     }
 
     public IEnumerable<TEntity> GetAll()
-        => _dbSet.ToList();
+        => _dbSet.AsNoTracking().ToList();
 
     public void Insert(TEntity entity)
     {
         _dbSet.Add(entity);
+        _appDbContext.SaveChanges();
+    }
+
+    public void InsertRange(IEnumerable<TEntity> entities)
+    {
+        _dbSet.AddRange(entities);
         _appDbContext.SaveChanges();
     }
 
@@ -36,11 +42,17 @@ public class RepositoryBase<TEntity> : IRepositoryBase<TEntity> where TEntity : 
         _appDbContext.SaveChanges();
     }
 
+    public void RemoveRange(IEnumerable<TEntity> entities)
+    {
+        _dbSet.RemoveRange(entities);
+        _appDbContext.SaveChanges();
+    }
+
     public TEntity? FindById(int id)
     {
         return _appDbContext.Find<TEntity>(id);
     }
-    
+
     public IQueryable<TEntity> Query(Expression<Func<TEntity, bool>> where)
     {
         return _dbSet.Where(where).AsNoTracking();

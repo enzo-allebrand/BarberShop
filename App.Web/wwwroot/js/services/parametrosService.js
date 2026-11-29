@@ -1,5 +1,5 @@
 ﻿async function Parametros_Obter() {
-    return Get('Parametros/Obter');
+    return extrairDadosRetorno(await Get('Parametros/Obter'));
 }
 
 async function Parametros_Salvar(payload) {

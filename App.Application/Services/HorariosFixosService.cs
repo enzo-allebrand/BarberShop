@@ -15,8 +15,7 @@ public class HorariosFixosService : IHorariosFixosService
     public HorariosFixosService(
         IRepositoryBase<HorariosFixos> horariosFixosRepository,
         IRepositoryBase<Usuarios> usuariosRepository,
-        IRepositoryBase<Servicos> servicosRepository
-    )
+        IRepositoryBase<Servicos> servicosRepository)
     {
         _horariosFixosRepository = horariosFixosRepository;
         _usuariosRepository = usuariosRepository;
@@ -27,6 +26,8 @@ public class HorariosFixosService : IHorariosFixosService
     {
         return _horariosFixosRepository.Query(h => h.UsuarioId == usuarioId)
             .Include(h => h.Servico)
+            .OrderBy(h => h.DiaDaSemana)
+            .ThenBy(h => h.Horario)
             .Select(h => new HorarioFixoResponseDTO
             {
                 Id = h.Id,
@@ -38,21 +39,36 @@ public class HorariosFixosService : IHorariosFixosService
             .ToList();
     }
 
-    public void Incluir(IncluirHorarioFixoRequestDTO request)
+    public void Incluir(int usuarioAutenticadoId, IncluirHorarioFixoRequestDTO request)
     {
-        if (request.RepetirACadaSemanas < 1)
+        if (request.RepetirACadaSemanas < 1 || request.RepetirACadaSemanas > 52)
         {
-            throw new InvalidOperationException("Informe a cada quantas semanas o horário deve se repetir (mínimo 1).");
+            throw new InvalidOperationException("Informe a frequência entre 1 e 52 semanas.");
         }
 
-        _ = _usuariosRepository.FindById(request.UsuarioId)
+        if (!Enum.IsDefined(typeof(DayOfWeek), request.DiaDaSemana))
+        {
+            throw new InvalidOperationException("Dia da semana inválido.");
+        }
+
+        if (request.Horario < TimeSpan.Zero || request.Horario >= TimeSpan.FromDays(1))
+        {
+            throw new InvalidOperationException("Informe um horário válido.");
+        }
+
+        _ = _usuariosRepository.FindById(usuarioAutenticadoId)
             ?? throw new InvalidOperationException("Usuário não encontrado.");
 
-        _ = _servicosRepository.FindById(request.ServicoId)
-            ?? throw new InvalidOperationException("Serviço não encontrado.");
+        var servico = _servicosRepository.FindById(request.ServicoId)
+                      ?? throw new InvalidOperationException("Serviço não encontrado.");
+
+        if (!servico.Ativo)
+        {
+            throw new InvalidOperationException("O serviço selecionado não está disponível.");
+        }
 
         var jaExiste = _horariosFixosRepository
-            .Query(h => h.UsuarioId == request.UsuarioId
+            .Query(h => h.UsuarioId == usuarioAutenticadoId
                         && h.ServicoId == request.ServicoId
                         && h.DiaDaSemana == request.DiaDaSemana
                         && h.Horario == request.Horario)
@@ -65,7 +81,7 @@ public class HorariosFixosService : IHorariosFixosService
 
         var novo = new HorariosFixos
         {
-            UsuarioId = request.UsuarioId,
+            UsuarioId = usuarioAutenticadoId,
             ServicoId = request.ServicoId,
             DiaDaSemana = request.DiaDaSemana,
             Horario = request.Horario,
@@ -76,12 +92,17 @@ public class HorariosFixosService : IHorariosFixosService
         _horariosFixosRepository.Insert(novo);
     }
 
-    public void Excluir(int id)
+    public void Excluir(int id, int usuarioAutenticadoId, bool isAdmin)
     {
-        var horario = _horariosFixosRepository.FindById(id);
-        if (horario != null)
+        var horario = _horariosFixosRepository.FindById(id)
+                      ?? throw new InvalidOperationException("Horário fixo não encontrado.");
+
+        if (!isAdmin && horario.UsuarioId != usuarioAutenticadoId)
         {
-            _horariosFixosRepository.Remove(horario);
+            // Retorna mensagem genérica de não encontrado para evitar enumeração de IDs (IDOR)
+            throw new InvalidOperationException("Horário fixo não encontrado.");
         }
+
+        _horariosFixosRepository.Remove(horario);
     }
 }

@@ -7,6 +7,7 @@ public static class DependencyInjectionConfig
 {
     public static void Inject(IServiceCollection services)
     {
-        services.AddTransient(typeof(IRepositoryBase<>), typeof(RepositoryBase<>));
+        services.AddScoped(typeof(IRepositoryBase<>), typeof(RepositoryBase<>));
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
     }
 }
