@@ -1,4 +1,4 @@
-﻿const THEME_STORAGE_KEY = 'barbershop-theme';
+const THEME_STORAGE_KEY = 'barbershop-theme';
 
 function parseDate(input) {
     if (input instanceof Date) {
@@ -244,27 +244,42 @@ function alertaAviso(mensagem, titulo = 'Atenção') {
     });
 }
 
+// Alerta a partir do RetornoApi de sucesso ({ status, message }).
 function alertaRetorno(retorno, fallbackSucesso = 'Operação concluída com sucesso.') {
-    const tipo = Number(retorno?.tipo ?? TIPO_RETORNO_API.SUCESSO);
-    const mensagem = retorno?.mensagem || fallbackSucesso;
+    const status = retorno?.status || STATUS_RETORNO_API.SUCESSO;
+    const mensagem = retorno?.message || fallbackSucesso;
 
-    if (tipo === TIPO_RETORNO_API.AVISO) {
+    if (status === STATUS_RETORNO_API.AVISO) {
         return alertaAviso(mensagem);
     }
 
-    if (tipo === TIPO_RETORNO_API.ERRO) {
+    if (status === STATUS_RETORNO_API.ERRO || status === STATUS_RETORNO_API.ACESSO_NEGADO) {
         return alertaErro(mensagem);
     }
 
     return alertaSucesso(mensagem);
 }
 
+// Alerta a partir da falha da requisição: regra de negócio = aviso; o resto = erro (com o código, se houver).
 function alertaRetornoErro(erro, fallback = 'Não foi possível concluir a operação.') {
-    const { tipo, mensagem } = extrairRetornoErro(erro, fallback);
-    if (tipo === TIPO_RETORNO_API.AVISO) {
+    const { status, mensagem } = extrairRetornoErro(erro, fallback);
+    if (status === STATUS_RETORNO_API.AVISO) {
         return alertaAviso(mensagem);
     }
     return alertaErro(mensagem);
+}
+
+// Recusa de permissão devolvida pela API (403 "acesso_negado"): um aviso só e volta para o início.
+let _avisoAcessoNegadoAberto = false;
+
+async function acessoNaoAutorizado(motivo) {
+    if (_avisoAcessoNegadoAberto) {
+        return;
+    }
+
+    _avisoAcessoNegadoAberto = true;
+    await alertaErro(motivo || 'Você não tem permissão para acessar esta funcionalidade.', 'Acesso não autorizado');
+    window.location.href = '/';
 }
 
 async function alertaConfirmacao({
@@ -341,13 +356,8 @@ function salvarSessaoUsuario(usuario) {
         return;
     }
 
-    if (usuario.token) {
-        salvarAuthToken(usuario.token);
-    }
-
-    const copiaSemToken = { ...usuario };
-    delete copiaSemToken.token;
-    sessionStorage.setItem('usuario-logado', JSON.stringify(copiaSemToken));
+    // O token não fica aqui: vem em RetornoApi.token e é salvo pelo requester.js (salvarAuthToken).
+    sessionStorage.setItem('usuario-logado', JSON.stringify(usuario));
 }
 
 function isUsuarioAdmin(usuario) {

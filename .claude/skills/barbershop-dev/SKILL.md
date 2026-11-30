@@ -1,96 +1,107 @@
 ---
 name: barbershop-dev
-description: This skill should be used when the user asks to "work on BarberShop", "add an endpoint", "add a feature to this project", "create a migration", "add a service", "fix a bug in the API/Web", or otherwise makes changes inside this repository (App.Api, App.Application, App.Domain, App.Persistence, App.Common, App.Web). Provides the project's layering rules, exception conventions, repository pattern, front-end conventions, and the migration workflow.
-version: 1.0.0
+description: This skill should be used when the user asks to "work on BarberShop", "add an endpoint", "add a feature to this project", "create a migration", "add a service", "fix a bug in the API/Web", or otherwise makes changes inside this repository (App.Api, App.Application, App.Domain, App.Persistence, App.Common, App.Web). Provides the project's layering rules, exception and error-log conventions, auth/authorization rules, audit-log rule, repository pattern, front-end conventions, and the migration workflow.
+version: 2.0.0
 ---
 
 # BarberShop development conventions
 
-This skill packages the architecture rules and workflows this repository follows. Read `.agents/resumo-app.md` first for the current business-domain summary (entities, services, known limitations) — it is the source of truth for *what* the system does. This skill covers *how* to make changes consistently with the existing codebase.
+This skill packages the architecture rules and workflows this repository follows. The architecture follows a layered pattern (thin controllers + central error handling, JWT/AuthData, audit log and a shared front-end core). Read `.agents/resumo-app.md` first, if present, for the business-domain summary (entities, services, known limitations). This skill covers *how* to make changes consistently.
 
 ## Project layout
 
 Six projects in `BarberShop.sln`, referenced top-down:
 
-- `App.Domain` — entities (`Entities/`), request/response DTOs (`DTO/`), enums (`Enums/`), and interfaces (`Interfaces/Application/I*Service.cs`, `Interfaces/Repository/IRepositoryBase.cs`). Zero dependencies, zero implementation.
-- `App.Persistence` — `AppDbContext`, `RepositoryBase<TEntity>`, EF Core `Migrations/`. References `App.Domain` only.
-- `App.Common` — cross-cutting utilities (`Criptografia`, `TextoHelper`). Zero dependencies.
-- `App.Application` — one `Services/<Domain>Service.cs` per business domain, implementing the matching `I<Domain>Service`. All business rules live here.
-- `App.Api` — thin controllers (`Controllers/`), the global exception handler (`Middlewares/AppExceptionHandler.cs`), background workers (`Workers/`).
-- `App.Web` — Razor Pages that are empty HTML shells + vanilla jQuery front-end (`wwwroot/js`).
+- `App.Domain` — `Entities/`, `DTO/` (with `DTO/Auth/AuthData.cs`, `RetornoApi.cs`, `ContextoErro.cs`), `Enums/` (incl. `TipoUsuario`), `Exceptions/`, and interfaces (`Interfaces/Application/I*Service.cs`, `Interfaces/Repositories/IRepositoryBase.cs` + `IUnitOfWork.cs`). Zero dependencies, zero implementation.
+- `App.Persistence` — `AppDbContext`, `AppDbContextFactory` (design-time only), `Repositories/RepositoryBase.cs` + `Repositories/UnitOfWork.cs`, EF Core `Migrations/`.
+- `App.Common` — cross-cutting utilities (`Criptografia`, `TextoHelper`, `ImagemHelper`, `JsonLog`, `NaoLogarAttribute`). Zero dependencies.
+- `App.Application` — one `Services/<Domain>Service.cs` per business domain, implementing `I<Domain>Service`, plus `LoginService`, `LogService` (audit) and `LogErroService` (error log). All business rules live here. Registered as `AddTransient` in `DependencyInjectionConfig.cs`.
+- `App.Api` — `Program.cs` + `Startup.cs` (generic host), `Auth/JwtIssuerOptions.cs`, `Erros/` (`ErroApi`, `LogErroActionFilter`, `MensagemConflitoAttribute`), thin `Controllers/` deriving from `BarberShopControllerBase`, `Workers/` (scheduling only; logic in services).
+- `App.Web` — Razor Pages that are empty HTML shells + jQuery front-end (`wwwroot/js`). Layout split into `Pages/Shared/_Css`, `_Header`, `_JavaScripts` partials.
 
-## Layering rule: controllers are thin, services own the business rules
+Naming: endpoint `X/Acao` → `XController` → `IXService`/`XService` → DTO; front `wwwroot/js/services/xService.js` with `X_Acao(...)`.
 
-A controller action does exactly three things: bind the request, call the service, return `Ok(...)`. Never put validation, branching on business state, or `try/catch` in a controller — the global exception handler (`App.Api/Middlewares/AppExceptionHandler.cs`) does that translation centrally.
+## Controllers are thin, services own the rules
+
+A controller action only reads `ObterAuth()`/`ObterAuthOpcional()` and `ObterIp()`, calls the service and returns `Ok(RetornoApi.Sucesso(data, message))`. **No try/catch**: the global `LogErroActionFilter` sends any exception to `ErroApi.Tratar`. Use `TratarErro(e)` (from the base class) only in a catch that must continue another way.
 
 ```csharp
 [HttpPost("Cadastrar")]
-public IActionResult Cadastrar([FromBody] CadastrarFuncionarioRequestDTO request)
+[Authorize(Policy = nameof(TipoUsuario.Administrador))]
+[MensagemConflito("Já existe um cadastro com o nome ou telefone informado.")]
+public ActionResult<RetornoApi> Cadastrar([FromBody] CadastrarFuncionarioRequestDTO request)
 {
-    _funcionariosService.Cadastrar(request);
-    return Ok("Funcionário cadastrado com sucesso.");
+    _service.Cadastrar(request, ObterAuth(), ObterIp());
+    return Ok(RetornoApi.Sucesso(message: "Funcionário cadastrado com sucesso."));
 }
 ```
 
-Business exceptions use exactly two types, mapped centrally:
-- `InvalidOperationException` → HTTP 400. Use for every validation failure and "not found" case.
-- `UnauthorizedAccessException` → HTTP 401. Use only for authentication failures (`Logar`).
+Only pure I/O glue stays in the controller (e.g. reading an `IFormFile` into `byte[]`). Validation of that data belongs in the service.
 
-Never throw a bare `Exception` from a service — it falls through to the handler's generic 500 branch and gets logged as unexpected. If a new HTTP status is genuinely needed (rare — e.g. `LogarAdmin`'s 403 for a non-admin user), keep that one specific translation in the controller and explain why, but default to the two-exception vocabulary above.
+## Exceptions and the response contract
 
-One exception to the "no logic in controllers" rule: pure I/O/framework glue that has no business meaning, such as reading an `IFormFile` into a `byte[]`. The *validation* of that data (allowed extensions, size limits) still belongs in the service — see `UsuariosService.AtualizarFotoPerfil`.
+`RetornoApi` is the only response shape: `{ status, data, message, token, codigoErro }`.
+
+| Thrown in the service | HTTP | `status` | Error log |
+|---|---|---|---|
+| `RegraNegocioException` (validation, not found, state that forbids the operation) | 400 | `aviso` | no |
+| `NaoAutenticadoException` (bad credentials, inactive user, invalid session) | 401 | `error` | no |
+| `AcessoNegadoException` (authenticated but no permission) | 403 | `acesso_negado` | no |
+| unique-index violation (`DbUpdateException` 23505, race between requests) | 409 | `aviso` (text from `[MensagemConflito]`) | no |
+| anything else (bug, config, infra) | 500 | `error`, generic message + `codigoErro` | **yes** (`LogErro`) |
+
+Never throw a bare `Exception`/`InvalidOperationException` with a user message: it becomes a 500 with the generic text. In Development the real message is shown for 500s.
+
+## Authentication and authorization
+
+- `JwtIssuerOptions` (App.Api/Auth) issues and validates the session JWT (HMAC-SHA256 only, issuer/audience/lifetime validated). Config section `Jwt` (`Jwt__Secret`, `Jwt__Issuer`, `Jwt__Audience`, `Jwt__ExpirationMinutes`); the secret must be ≥ 32 bytes and real outside Development.
+- Claims: `sub` = `AuthData.ToTokenSubject()` (`"{IdUsuario}.{(int)Permissao}"`, no personal data) and `Permissao` = `TipoUsuario` name. The token is issued by `LoginController` from the `AuthData` returned by `LoginService`.
+- Policies: one per `TipoUsuario` (`Administrador`, `Cliente`). Admin endpoints use `[Authorize(Policy = nameof(TipoUsuario.Administrador))]`; endpoints for any logged-in user use `[Authorize]`; public ones `[AllowAnonymous]`. Every action must declare one of them.
+- `OnTokenValidated` re-checks in the database that the user still exists, is active and keeps the same profile (removed/deactivated/demoted users lose access before the token expires).
+- **Anti-IDOR:** the user id always comes from `AuthData` (`auth.IdUsuario`), never from the request body/query. Resources owned by a user are checked against `auth.IdUsuario` (admins bypass only where the rule allows, e.g. `HorariosFixosService.Excluir`), returning "não encontrado" to avoid id enumeration.
+- Rate limiting: global per IP + `[EnableRateLimiting(Startup.PoliticaLogin)]` on login/cadastro and `Startup.PoliticaAgendamento` on the anonymous booking request.
+- Security headers, CORS allowlist (`Cors:AllowedOrigins`), `Server` header off, `/health` (anonymous, checks the database) are configured in `Startup`.
+
+## Logs (mandatory)
+
+- **Audit (`LogOperacoes`)** — every operation that writes, deletes or exposes personal data calls `_logService.InsereLog(auth, descricao, ip, usuarioAlvoId?, antes?, depois?)` **at the end of the service method, after the operation succeeded** (after `Insert`/`Update`/transaction). The description says what and on which record (e.g. `"Cancelou o agendamento 42."`). Pass `usuarioAlvoId` when acting on another user; for changes pass `antes`/`depois` built with `JsonLog.Serializar(...)` (never serialize entities directly: `JsonLog` masks secrets, honors `[NaoLogar]` and truncates long text such as base64 photos).
+- **Errors (`LogErro`)** — written only by `ErroApi`/`LogErroService` for real errors; the code returned to the user lets support find the row. A catch that handles an error without rethrowing calls `ILogErroService.RegistrarInterno(ex, auth)`.
+- Both log services write in their own DI scope and never throw (a failed log never breaks the operation). Consequence: they do not save pending changes of the request context.
 
 ## Repository pattern
 
-`IRepositoryBase<TEntity>.FindById(int id)` returns `TEntity?` — it never throws. Every call site must handle the not-found case explicitly and produce a domain-appropriate message:
-
-```csharp
-var funcionario = _funcionarioRepository.FindById(id)
-                  ?? throw new InvalidOperationException("Funcionário não encontrado.");
-```
-
-`Insert`/`Update`/`Remove` do not catch or wrap exceptions — a Postgres constraint violation (e.g. unique index) propagates as-is to the global exception handler, which logs it and returns a generic 500. If a duplicate is a *predictable* business scenario (not just an edge case), validate for it explicitly in the service beforehand and throw `InvalidOperationException` with a friendly message (see `UsuariosService.ValidarDadosUnicos`) rather than relying on the DB round-trip to fail.
-
-`Query(predicate)` returns `IQueryable<TEntity>` with `AsNoTracking()` already applied — safe to chain `.Include()`, `.Where()`, `.Select()`, `.OrderBy()` before materializing with `.ToList()`/`.FirstOrDefault()`/`.Any()`.
+`IRepositoryBase<TEntity>.FindById(int id)` returns `TEntity?` (tracked) — handle not-found explicitly with a `RegraNegocioException`. `Query(predicate)` is `AsNoTracking()`; when an entity read through `Query` is attached to a new graph, load the tracked instance with `FindById` first (otherwise EF tries to insert it again). `Insert`/`Update`/`Remove` save immediately; use `IUnitOfWork.ExecuteInTransaction` (+ `AcquireBookingLock`/`AcquireKeyLock`) when several writes must be atomic or concurrent bookings must be serialized. Predictable duplicates are validated in the service; the unique index stays as the last line of defense (409 via `[MensagemConflito]`).
 
 ## Adding a new domain end-to-end
 
-Follow this order (mirrors how `Funcionarios` was added):
-
-1. Entity in `App.Domain/Entities/`, DTOs in `App.Domain/DTO/`, interface in `App.Domain/Interfaces/Application/I<Domain>Service.cs`.
-2. If the entity needs a non-default relationship (one-to-one, cascade behavior, etc.), configure it explicitly in `App.Persistence/AppDbContext.cs` `OnModelCreating` — do not rely on EF conventions alone for anything but the simplest one-to-many FK.
-3. Service in `App.Application/Services/<Domain>Service.cs`, registered in `App.Application/DependencyInjectionConfig.cs` via `services.AddTransient<I<Domain>Service, <Domain>Service>();`.
-4. Thin controller in `App.Api/Controllers/<Domain>Controller.cs`.
-5. If the schema changed, generate and review a migration (see below).
-6. Front-end: one `wwwroot/js/services/<domain>Service.js` file with one function per endpoint (`<Domain>_<Action>`, thin wrappers around `Get`/`Post`/`Delete`/`PostFile` from `core/requester.js`), registered as a `<script>` in `_Layout.cshtml` if used site-wide, or only in the specific page's `Scripts` section if page-scoped (see how `apexcharts.min.js` is only loaded in `Admin/Index.cshtml`).
-7. **Update `.agents/resumo-app.md`** — see the mandatory rule below.
-
-Reuse services from other domains via constructor injection of their interface rather than duplicating validation — e.g. `FuncionariosService` injects `IUsuariosService` to create the linked admin account instead of re-implementing user creation.
+1. Entity in `App.Domain/Entities/`, DTOs in `App.Domain/DTO/`, interface in `App.Domain/Interfaces/Application/I<Domain>Service.cs` (methods that act for a user receive `AuthData auth, string? ip`).
+2. Non-default relationships/indexes configured in `AppDbContext.OnModelCreating`.
+3. Service in `App.Application/Services/<Domain>Service.cs` (constructor with `private readonly` fields, no primary constructor), registered with `AddTransient`. Throw the domain exceptions above and call `ILogService.InsereLog` after each successful write.
+4. Thin controller deriving from `BarberShopControllerBase`, `[Route("[controller]")]`, explicit auth attribute on every action, `[MensagemConflito]` where a unique index can race.
+5. Migration if the schema changed (below).
+6. Front-end: `wwwroot/js/services/<domain>Service.js` (one function per endpoint, `<Domain>_<Action>`, using `Get`/`Post`/`Put`/`Delete`/`PostFile` + `extrairDadosRetorno`), registered in `Pages/Shared/_JavaScripts.cshtml` if site-wide or in the page's `Scripts` section if page-scoped.
+7. Tests in `App.Tests` (xUnit + NSubstitute): service rules, log called only on success, and the security attribute checks in `Security/ControllersSecurityAndRetornoApiTests.cs`.
+8. Update `.agents/resumo-app.md` if it exists.
 
 ## Migrations
 
-```
-dotnet ef migrations add <DescriptiveName> --project App.Persistence --startup-project App.Api
-```
-
-Always read the generated `.cs` file before applying — confirm nullability, cascade/set-null behavior, and index uniqueness match intent (EF infers unique indexes from one-to-one `HasOne().WithOne()` config automatically). Apply with:
+`dotnet-ef` is a local tool (`dotnet-tools.json` at the root): run `dotnet tool restore` once after cloning.
 
 ```
-dotnet ef database update --project App.Persistence --startup-project App.Api
+dotnet tool run dotnet-ef migrations add <DescriptiveName> --project App.Persistence --startup-project App.Api
+dotnet tool run dotnet-ef migrations has-pending-model-changes --project App.Persistence --startup-project App.Api
 ```
 
-The local dev connection string is in `App.Api/appsettings.Development.json` (Postgres on `localhost:5432`). When adding a column to a table that already has rows in a live/dev database, prefer a nullable column over a required one with a backfill, unless a sane default value truly exists — see `Agendamentos.FuncionarioId`.
+`AppDbContextFactory` lets these run without appsettings or a database. Always read the generated `.cs` before applying (nullability, cascade/set-null, unique indexes). `Program.Main` runs `Database.Migrate()` at boot, so a model change without a migration breaks the API start. Prefer nullable columns when adding to tables with data. The local dev connection string goes in `App.Api/appsettings.Development.json` (git-ignored).
 
-Before running any `dotnet build`/`dotnet ef` command, check whether an `App.Api.exe` process is already running (`dotnet run` or IDE debug session) — it locks the build output DLLs and causes `MSB3027`/`MSB3021` copy errors that look like build failures but aren't compile errors. Confirm with the user before killing such a process; it may be theirs.
+Before building, check whether an `App.Api.exe` is running (it locks the DLLs: `MSB3027`/`MSB3021`). Ask before killing it.
 
 ## Front-end conventions
 
-- Razor Pages (`App.Web/Pages/*.cshtml.cs`) have empty `OnGet()` — all logic lives in `wwwroot/js/pages/<page>.js`.
-- No real server-side authentication: login result is stored as JSON in `sessionStorage` (`getUsuarioLogado`/`salvarSessaoUsuario`/`limparSessaoUsuario` in `core/functions.js`). The front-end trusts the `isAdmin` field client-side; do not treat this as a security boundary.
-- Third-party JS libraries are vendored locally under `wwwroot/lib/<name>/`, matching `bootstrap`/`jquery` — never load from a CDN in a page shipped to users.
-- Reuse existing CSS component classes for new card/list UI instead of adding new ones — e.g. `.servico-card` is generic enough for any radio-select grid, not service-specific. When two independent card groups reuse the same class, scope jQuery `.active`-toggling to each group's container so one doesn't clear the other's selection.
-- `core/requester.js` (`Get`/`Post`/`PostFile`/`Delete`) already attaches the auth header and handles 401/403 redirects — use it rather than raw `$.ajax`.
-
-## Mandatory: keep `.agents/resumo-app.md` current
-
-Any change to an entity, service business rule, endpoint, or front-end flow must be reflected in `.agents/resumo-app.md` in the same session — update the relevant numbered section (or add a new one) and the "Limitações conhecidas" section if the change introduces or resolves one. This file is the first thing to read when picking up work in this repo; letting it drift out of date defeats its purpose.
+- Razor Pages have empty `OnGet()`; logic lives in `wwwroot/js/pages/<page>.js`.
+- `core/requester.js` is the only way to call the API: attaches `Authorization`, saves `RetornoApi.token` (login) in `sessionStorage`, clears the session on 401 (except login routes) and, on 403 `acesso_negado`, calls `acessoNaoAutorizado` (alert + back to `/`). `extrairDadosRetorno(resp)` returns `resp.data`; `extrairRetornoErro(err)` returns `{ status, mensagem }` with "(Código: X)" appended for logged errors.
+- Alerts: `alertaRetorno(resp)` for success responses, `alertaRetornoErro(err)` in catch blocks (`aviso` → warning, otherwise error). Generic helpers live in `core/functions.js`; search there before adding a page helper.
+- Session: the logged-in user is stored by `salvarSessaoUsuario` in `sessionStorage` (no token inside). `isAdmin` on the client only drives what is shown; the API authorizes every call by the signed JWT.
+- Text coming from the API goes into the DOM with `.text()` or `escapeHtml`.
+- Third-party JS libraries are vendored under `wwwroot/lib/<name>/` — never load from a CDN.
+- Reuse existing CSS component classes (e.g. `.servico-card`) instead of adding new ones; scope `.active` toggling per card group.

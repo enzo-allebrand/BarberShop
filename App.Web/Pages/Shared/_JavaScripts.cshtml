@@ -1,0 +1,20 @@
+@* Scripts de todas as páginas, nesta ordem: bibliotecas -> core (cookies, requester, functions) -> services (um por domínio da API).
+   Script de página vai na seção "Scripts" da própria página. *@
+@inject IConfiguration Configuration
+<script src="~/js/core/config.js" asp-append-version="true" data-api-base="@Configuration["ApiBaseUrl"]"></script>
+
+<script src="~/lib/jquery/dist/jquery.min.js"></script>
+<script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<script src="~/lib/sweetalert2/dist/sweetalert2.min.js"></script>
+
+<script src="~/js/core/cookies.js" asp-append-version="true"></script>
+<script src="~/js/core/requester.js" asp-append-version="true"></script>
+<script src="~/js/core/functions.js" asp-append-version="true"></script>
+
+<script src="~/js/services/loginService.js" asp-append-version="true"></script>
+<script src="~/js/services/usuariosService.js" asp-append-version="true"></script>
+<script src="~/js/services/servicosService.js" asp-append-version="true"></script>
+<script src="~/js/services/agendamentosService.js" asp-append-version="true"></script>
+<script src="~/js/services/parametrosService.js" asp-append-version="true"></script>
+<script src="~/js/services/funcionariosService.js" asp-append-version="true"></script>
+<script src="~/js/services/horariosFixosService.js" asp-append-version="true"></script>

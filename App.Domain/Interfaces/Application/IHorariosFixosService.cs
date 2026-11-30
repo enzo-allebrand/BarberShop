@@ -1,10 +1,11 @@
 using App.Domain.DTO;
+using App.Domain.DTO.Auth;
 
 namespace App.Domain.Interfaces.Application;
 
 public interface IHorariosFixosService
 {
-    IEnumerable<HorarioFixoResponseDTO> ListarPorUsuario(int usuarioId);
-    void Incluir(int usuarioAutenticadoId, IncluirHorarioFixoRequestDTO request);
-    void Excluir(int id, int usuarioAutenticadoId, bool isAdmin);
+    IEnumerable<HorarioFixoResponseDTO> ListarPorUsuario(AuthData auth);
+    void Incluir(IncluirHorarioFixoRequestDTO request, AuthData auth, string? ip);
+    void Excluir(int id, AuthData auth, string? ip);
 }

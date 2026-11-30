@@ -1,4 +1,5 @@
-﻿using App.Domain.Interfaces.Repository;
+using App.Domain.Interfaces.Repositories;
+using App.Persistence.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace App.Persistence;

@@ -35,7 +35,7 @@ async function fazerLogin() {
 
 async function autenticarERedirecionar(usuario, senha) {
     const payload = { usuario, senha };
-    const dadosUsuario = await Usuarios_Logar(payload);
+    const dadosUsuario = await Login_Logar(payload);
 
     salvarSessaoUsuario(dadosUsuario);
     window.dispatchEvent(new Event('auth-changed'));

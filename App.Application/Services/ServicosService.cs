@@ -1,17 +1,21 @@
-﻿using App.Domain.DTO;
+using App.Domain.DTO;
+using App.Domain.DTO.Auth;
 using App.Domain.Entities;
+using App.Domain.Exceptions;
 using App.Domain.Interfaces.Application;
-using App.Domain.Interfaces.Repository;
+using App.Domain.Interfaces.Repositories;
 
 namespace App.Application.Services;
 
 public class ServicosService : IServicosService
 {
     private readonly IRepositoryBase<Servicos> _servicoRepository;
+    private readonly ILogService _logService;
 
-    public ServicosService(IRepositoryBase<Servicos> servicoRepository)
+    public ServicosService(IRepositoryBase<Servicos> servicoRepository, ILogService logService)
     {
         _servicoRepository = servicoRepository;
+        _logService = logService;
     }
 
     public IEnumerable<object> ListarAtivos()
@@ -48,32 +52,32 @@ public class ServicosService : IServicosService
             .ToList();
     }
 
-    public void Incluir(CriarServicoRequestDTO request)
+    public void Incluir(CriarServicoRequestDTO request, AuthData auth, string? ip)
     {
         if (string.IsNullOrWhiteSpace(request.Nome))
         {
-            throw new InvalidOperationException("O nome do serviço é obrigatório.");
+            throw new RegraNegocioException("O nome do serviço é obrigatório.");
         }
 
         var nome = request.Nome.Trim();
         if (nome.Length > 100)
         {
-            throw new InvalidOperationException("O nome do serviço deve ter no máximo 100 caracteres.");
+            throw new RegraNegocioException("O nome do serviço deve ter no máximo 100 caracteres.");
         }
 
         if (!string.IsNullOrWhiteSpace(request.Descricao) && request.Descricao.Trim().Length > 300)
         {
-            throw new InvalidOperationException("A descrição deve ter no máximo 300 caracteres.");
+            throw new RegraNegocioException("A descrição deve ter no máximo 300 caracteres.");
         }
 
         if (request.Duracao < TimeSpan.FromMinutes(5) || request.Duracao > TimeSpan.FromHours(8))
         {
-            throw new InvalidOperationException("A duração do serviço deve estar entre 5 minutos e 8 horas.");
+            throw new RegraNegocioException("A duração do serviço deve estar entre 5 minutos e 8 horas.");
         }
 
         if (request.Valor <= 0 || request.Valor > 100_000m)
         {
-            throw new InvalidOperationException("Informe um valor válido maior que zero.");
+            throw new RegraNegocioException("Informe um valor válido maior que zero.");
         }
 
         var servico = new Servicos
@@ -87,15 +91,18 @@ public class ServicosService : IServicosService
         };
 
         _servicoRepository.Insert(servico);
+
+        _logService.InsereLog(auth, $"Cadastrou o serviço {servico.Id} ({servico.Nome}).", ip);
     }
 
-    public bool AlterarStatus(int id, bool ativo)
+    public void AlterarStatus(int id, bool ativo, AuthData auth, string? ip)
     {
         var servico = _servicoRepository.FindById(id)
-                      ?? throw new InvalidOperationException("Serviço não encontrado.");
+                      ?? throw new RegraNegocioException("Serviço não encontrado.");
 
         servico.Ativo = ativo;
         _servicoRepository.Update(servico);
-        return true;
+
+        _logService.InsereLog(auth, $"{(ativo ? "Ativou" : "Desativou")} o serviço {servico.Id} ({servico.Nome}).", ip);
     }
 }

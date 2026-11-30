@@ -48,6 +48,26 @@ public class AppDbContext : DbContext
             .HasIndex(x => new { x.ParametrosId, x.Data })
             .IsUnique();
 
+        modelBuilder.Entity<LogErro>(entity =>
+        {
+            entity.HasIndex(x => x.Codigo).IsUnique();
+            entity.HasIndex(x => x.DataHora);
+            entity.Property(x => x.Codigo).HasMaxLength(12).IsRequired();
+            entity.Property(x => x.Ip).HasMaxLength(64);
+            entity.Property(x => x.Metodo).HasMaxLength(10);
+            entity.Property(x => x.Rota).HasMaxLength(300);
+            entity.Property(x => x.TipoExcecao).HasMaxLength(300).IsRequired();
+            entity.Property(x => x.Mensagem).IsRequired();
+        });
+
+        modelBuilder.Entity<LogOperacoes>(entity =>
+        {
+            entity.HasIndex(x => x.DataHora);
+            entity.HasIndex(x => x.UsuarioId);
+            entity.Property(x => x.Descricao).HasMaxLength(500).IsRequired();
+            entity.Property(x => x.Ip).HasMaxLength(64);
+        });
+
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
 
         base.OnModelCreating(modelBuilder);
@@ -61,4 +81,6 @@ public class AppDbContext : DbContext
     public DbSet<FolgasFeriados> FolgasFeriados { get; set; }
     public DbSet<HorariosFixos> HorariosFixos { get; set; }
     public DbSet<Funcionarios> Funcionarios { get; set; }
+    public DbSet<LogErro> LogErro { get; set; }
+    public DbSet<LogOperacoes> LogOperacoes { get; set; }
 }

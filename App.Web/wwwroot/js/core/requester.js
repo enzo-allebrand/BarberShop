@@ -1,77 +1,48 @@
 const API_FALLBACK_DEV = 'https://localhost:7243/';
 const AUTH_TOKEN_KEY = 'barbershop-token';
 
-const TIPO_RETORNO_API = Object.freeze({
-    SUCESSO: 1,
-    AVISO: 2,
-    ERRO: 3
+// Status do RetornoApi ({ status, data, message, token, codigoErro }) devolvido pela API.
+const STATUS_RETORNO_API = Object.freeze({
+    SUCESSO: 'success',
+    AVISO: 'aviso',
+    ERRO: 'error',
+    ACESSO_NEGADO: 'acesso_negado'
 });
 
 async function Get(url, options = {}) {
-    return new Promise((resolve, reject) => {
-        const xhr = $.ajax({
-            type: 'GET',
-            url: ResolveUrl(url),
-            headers: _GetAuthHeader(),
-            success: function (response) {
-                _AtualizarTokenSePresente(response);
-                resolve(response);
-            },
-            error: function (response) {
-                _OnError(response, reject, url);
-            }
-        });
-        if (options.signal) {
-            options.signal.addEventListener('abort', () => xhr.abort());
-        }
-    });
+    return _Requisicao({ type: 'GET' }, url, options);
 }
 
 async function Post(url, data) {
-    const temBody = data !== undefined && data !== null;
-    return new Promise((resolve, reject) => {
-        $.ajax({
-            type: 'POST',
-            url: ResolveUrl(url),
-            data: temBody ? JSON.stringify(data) : undefined,
-            contentType: temBody ? 'application/json; charset=utf-8' : undefined,
-            processData: false,
-            headers: _GetAuthHeader(),
-            success: function (response) {
-                _AtualizarTokenSePresente(response);
-                resolve(response);
-            },
-            error: function (response) {
-                _OnError(response, reject, url);
-            }
-        });
-    });
+    return _Requisicao(_CorpoJson('POST', data), url);
 }
 
-async function PostFile(url, formData) {
-    return new Promise((resolve, reject) => {
-        $.ajax({
-            type: 'POST',
-            url: ResolveUrl(url),
-            data: formData,
-            processData: false,
-            contentType: false,
-            headers: _GetAuthHeader(),
-            success: function (response) {
-                _AtualizarTokenSePresente(response);
-                resolve(response);
-            },
-            error: function (response) {
-                _OnError(response, reject, url);
-            }
-        });
-    });
+async function Put(url, data) {
+    return _Requisicao(_CorpoJson('PUT', data), url);
 }
 
 async function Delete(url) {
+    return _Requisicao({ type: 'DELETE' }, url);
+}
+
+async function PostFile(url, formData) {
+    return _Requisicao({ type: 'POST', data: formData, processData: false, contentType: false }, url);
+}
+
+function _CorpoJson(metodo, data) {
+    const temBody = data !== undefined && data !== null;
+    return {
+        type: metodo,
+        data: temBody ? JSON.stringify(data) : undefined,
+        contentType: temBody ? 'application/json; charset=utf-8' : undefined,
+        processData: false
+    };
+}
+
+function _Requisicao(configuracao, url, options = {}) {
     return new Promise((resolve, reject) => {
-        $.ajax({
-            type: 'DELETE',
+        const xhr = $.ajax({
+            ...configuracao,
             url: ResolveUrl(url),
             headers: _GetAuthHeader(),
             success: function (response) {
@@ -82,6 +53,10 @@ async function Delete(url) {
                 _OnError(response, reject, url);
             }
         });
+
+        if (options.signal) {
+            options.signal.addEventListener('abort', () => xhr.abort());
+        }
     });
 }
 
@@ -104,6 +79,7 @@ function ResolveUrl(url) {
     return url.startsWith('http') ? url : GetApiAddress() + url;
 }
 
+/* ===== Token de sessão (sessionStorage) ===== */
 function getAuthToken() {
     try {
         return sessionStorage.getItem(AUTH_TOKEN_KEY) || null;
@@ -130,17 +106,10 @@ function limparAuthToken() {
     }
 }
 
-function extrairDadosRetorno(response) {
-    if (response && typeof response === 'object' && 'tipo' in response && 'dados' in response) {
-        return response.dados;
-    }
-    return response;
-}
-
+// O token só vem no login (RetornoApi.token): fica salvo antes de a tela receber a resposta.
 function _AtualizarTokenSePresente(response) {
-    const token = response?.dados?.token || response?.token;
-    if (token) {
-        salvarAuthToken(token);
+    if (response?.token) {
+        salvarAuthToken(response.token);
     }
 }
 
@@ -149,58 +118,85 @@ function _GetAuthHeader() {
     return token ? { 'Authorization': 'Bearer ' + token } : {};
 }
 
-function extrairRetornoErro(erro, fallback = 'Ocorreu um erro. Tente novamente.') {
-    if (!erro) {
-        return { tipo: TIPO_RETORNO_API.ERRO, mensagem: fallback };
+/* ===== Leitura do RetornoApi ===== */
+function extrairDadosRetorno(response) {
+    if (response && typeof response === 'object' && 'status' in response) {
+        return response.data;
+    }
+    return response;
+}
+
+// Erro real registrado no LogErro: a resposta traz o código que o usuário informa ao suporte.
+function anexarCodigoErro(mensagem, codigoErro) {
+    return codigoErro ? `${mensagem} (Código: ${codigoErro})` : mensagem;
+}
+
+function _LerPayloadErro(erro) {
+    if (erro.responseJSON) {
+        return erro.responseJSON;
     }
 
-    if (typeof erro === 'string') {
-        return { tipo: TIPO_RETORNO_API.ERRO, mensagem: erro };
-    }
-
-    let payload = erro.responseJSON;
-    if (!payload && erro.responseText) {
+    if (erro.responseText) {
         try {
-            payload = JSON.parse(erro.responseText);
+            return JSON.parse(erro.responseText);
         } catch {
-            if (erro.responseText.length < 300) {
-                return { tipo: TIPO_RETORNO_API.ERRO, mensagem: erro.responseText };
-            }
+            return erro.responseText.length < 300 ? erro.responseText : null;
         }
     }
 
-    if (payload && typeof payload === 'object') {
-        const tipo = Number(payload.tipo) || (erro.status === 400 || erro.status === 409 || erro.status === 429
-            ? TIPO_RETORNO_API.AVISO
-            : TIPO_RETORNO_API.ERRO);
-        const mensagem = payload.mensagem || payload.title || fallback;
-        return { tipo, mensagem };
+    return null;
+}
+
+// Converte a falha de uma requisição em { status, mensagem } para os alertas.
+function extrairRetornoErro(erro, fallback = 'Ocorreu um erro. Tente novamente.') {
+    if (!erro) {
+        return { status: STATUS_RETORNO_API.ERRO, mensagem: fallback };
     }
 
-    if (typeof payload === 'string') {
-        return {
-            tipo: erro.status === 400 ? TIPO_RETORNO_API.AVISO : TIPO_RETORNO_API.ERRO,
-            mensagem: payload
-        };
+    if (typeof erro === 'string') {
+        return { status: STATUS_RETORNO_API.ERRO, mensagem: erro };
     }
 
     if (erro.status === 0) {
         return {
-            tipo: TIPO_RETORNO_API.ERRO,
+            status: STATUS_RETORNO_API.ERRO,
             mensagem: 'Não foi possível conectar ao servidor. Verifique sua conexão.'
         };
     }
 
-    return { tipo: TIPO_RETORNO_API.ERRO, mensagem: fallback };
+    const statusPorHttp = erro.status === 400 || erro.status === 409 || erro.status === 429
+        ? STATUS_RETORNO_API.AVISO
+        : STATUS_RETORNO_API.ERRO;
+
+    const payload = _LerPayloadErro(erro);
+
+    if (payload && typeof payload === 'object') {
+        const status = payload.status || statusPorHttp;
+        const mensagem = anexarCodigoErro(payload.message || payload.title || fallback, payload.codigoErro);
+        return { status, mensagem };
+    }
+
+    if (typeof payload === 'string' && payload) {
+        return { status: statusPorHttp, mensagem: payload };
+    }
+
+    return { status: STATUS_RETORNO_API.ERRO, mensagem: fallback };
 }
 
 function extrairMensagemErro(erro, fallback = 'Ocorreu um erro. Tente novamente.') {
     return extrairRetornoErro(erro, fallback).mensagem;
 }
 
-function _OnError(response, reject, url) {
-    const ehLogin = Boolean(url && url.includes('Logar'));
+/* ===== Tratamento central de falhas ===== */
+function _EhRotaDeLogin(url) {
+    return Boolean(url && url.includes('Logar'));
+}
 
+function _OnError(response, reject, url) {
+    const ehLogin = _EhRotaDeLogin(url);
+    const payload = _LerPayloadErro(response);
+
+    // Sessão inválida/expirada: limpa a sessão local; a tela decide o que mostrar.
     if (response.status === 401 && !ehLogin) {
         if (typeof limparSessaoUsuario === 'function') {
             limparSessaoUsuario();
@@ -210,5 +206,14 @@ function _OnError(response, reject, url) {
         window.dispatchEvent(new Event('auth-changed'));
     }
 
+    // Perfil sem permissão (403 "acesso_negado"): avisa e volta para o início. A promise fica pendente
+    // para a tela não abrir o próprio alerta de erro por cima do aviso (o que cancelaria o redirecionamento).
+    if (response.status === 403 && !ehLogin && payload?.status === STATUS_RETORNO_API.ACESSO_NEGADO
+        && typeof acessoNaoAutorizado === 'function') {
+        acessoNaoAutorizado(payload.message);
+        return;
+    }
+
+    // Demais falhas (inclusive 429) seguem para a tela, que mostra alertaRetornoErro (aviso ou erro).
     reject(response);
 }

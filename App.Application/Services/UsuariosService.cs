@@ -1,8 +1,10 @@
 using App.Common;
 using App.Domain.DTO;
+using App.Domain.DTO.Auth;
 using App.Domain.Entities;
+using App.Domain.Exceptions;
 using App.Domain.Interfaces.Application;
-using App.Domain.Interfaces.Repository;
+using App.Domain.Interfaces.Repositories;
 
 namespace App.Application.Services;
 
@@ -13,24 +15,25 @@ public class UsuariosService : IUsuariosService
 
     private readonly IRepositoryBase<Usuarios> _usuarioRepository;
     private readonly IRepositoryBase<Funcionarios> _funcionarioRepository;
-    private readonly ITokenService _tokenService;
+    private readonly ILogService _logService;
 
     public UsuariosService(
         IRepositoryBase<Usuarios> usuarioRepository,
         IRepositoryBase<Funcionarios> funcionarioRepository,
-        ITokenService tokenService)
+        ILogService logService)
     {
         _usuarioRepository = usuarioRepository;
         _funcionarioRepository = funcionarioRepository;
-        _tokenService = tokenService;
+        _logService = logService;
     }
 
-    public IEnumerable<Usuarios> Listar()
-        => _usuarioRepository.Query(x => true).ToList();
+    public void Cadastrar(CadastrarUsuarioRequestDTO requestDto, string? ip)
+    {
+        var usuario = CriarUsuario(requestDto.Nome, requestDto.NumeroTelefone, requestDto.Senha, isAdmin: false);
+        _logService.InsereLog(null, $"Cadastro do usuário {usuario.Id} ({usuario.Nome}).", ip, usuarioAlvoId: usuario.Id);
+    }
 
-    public void Cadastrar(CadastrarUsuarioRequestDTO requestDto)
-        => CriarUsuario(requestDto.Nome, requestDto.NumeroTelefone, requestDto.Senha, isAdmin: false);
-
+    // Usado pelo FuncionariosService dentro da transação do cadastro; o log fica a cargo de quem chama.
     public int CadastrarComoAdmin(string nome, string telefone, string senha)
         => CriarUsuario(nome, telefone, senha, isAdmin: true).Id;
 
@@ -38,7 +41,7 @@ public class UsuariosService : IUsuariosService
     {
         if (string.IsNullOrWhiteSpace(nome) || string.IsNullOrWhiteSpace(senha) || string.IsNullOrWhiteSpace(telefone))
         {
-            throw new InvalidOperationException("Usuário, telefone e senha são obrigatórios.");
+            throw new RegraNegocioException("Usuário, telefone e senha são obrigatórios.");
         }
 
         var nomeNormalizado = nome.Trim();
@@ -47,17 +50,17 @@ public class UsuariosService : IUsuariosService
 
         if (nomeNormalizado.Length > TamanhoMaximoTexto)
         {
-            throw new InvalidOperationException($"O nome deve ter no máximo {TamanhoMaximoTexto} caracteres.");
+            throw new RegraNegocioException($"O nome deve ter no máximo {TamanhoMaximoTexto} caracteres.");
         }
 
         if (senhaNormalizada.Length < TamanhoMinimoSenha || senhaNormalizada.Length > TamanhoMaximoTexto)
         {
-            throw new InvalidOperationException($"A senha deve ter entre {TamanhoMinimoSenha} e {TamanhoMaximoTexto} caracteres.");
+            throw new RegraNegocioException($"A senha deve ter entre {TamanhoMinimoSenha} e {TamanhoMaximoTexto} caracteres.");
         }
 
         if (string.IsNullOrWhiteSpace(telefoneNormalizado) || telefoneNormalizado.Length < 10 || telefoneNormalizado.Length > 15)
         {
-            throw new InvalidOperationException("Informe um telefone válido com DDD.");
+            throw new RegraNegocioException("Informe um telefone válido com DDD.");
         }
 
         ValidarDadosUnicos(nomeNormalizado, telefoneNormalizado, idParaIgnorar: null);
@@ -75,140 +78,112 @@ public class UsuariosService : IUsuariosService
         return novoUsuario;
     }
 
-    public UsuarioAutenticadoResponseDTO Logar(LoginUsuarioRequestDTO requestDto)
+    public UsuarioAutenticadoResponseDTO ObterPerfil(AuthData auth)
     {
-        if (string.IsNullOrWhiteSpace(requestDto.Usuario) || string.IsNullOrWhiteSpace(requestDto.Senha))
-        {
-            throw new UnauthorizedAccessException("Usuário ou senha inválidos.");
-        }
-
-        var nomeNormalizado = requestDto.Usuario.Trim().ToLowerInvariant();
-        var senhaPlana = requestDto.Senha.Trim();
-
-        var usuario = _usuarioRepository
-            .Query(x => x.Nome.ToLower() == nomeNormalizado)
-            .FirstOrDefault();
-
-        if (usuario is null || !Criptografia.VerificarHash(senhaPlana, usuario.Senha, out var precisaAtualizarHash))
-        {
-            throw new UnauthorizedAccessException("Usuário ou senha inválidos.");
-        }
+        var usuario = _usuarioRepository.Query(x => x.Id == auth.IdUsuario).FirstOrDefault()
+                      ?? throw new NaoAutenticadoException("Sessão inválida.");
 
         var funcionario = _funcionarioRepository.Query(x => x.UsuarioId == usuario.Id).FirstOrDefault();
         if (funcionario is { Ativo: false })
         {
-            throw new UnauthorizedAccessException("Usuário inativo.");
+            throw new NaoAutenticadoException("Usuário inativo.");
         }
 
-        if (precisaAtualizarHash)
-        {
-            var entidadeRastreada = _usuarioRepository.FindById(usuario.Id);
-            if (entidadeRastreada is not null)
-            {
-                entidadeRastreada.Senha = Criptografia.GeraHash(senhaPlana);
-                _usuarioRepository.Update(entidadeRastreada);
-            }
-        }
-
-        var token = _tokenService.GerarToken(usuario);
-
-        return MapearUsuarioAutenticado(usuario, token);
+        return MapearUsuarioAutenticado(usuario);
     }
 
-    public UsuarioAutenticadoResponseDTO ObterPerfil(int usuarioId)
+    public void Excluir(int id, AuthData auth, string? ip)
     {
-        var usuario = _usuarioRepository.Query(x => x.Id == usuarioId).FirstOrDefault()
-                      ?? throw new UnauthorizedAccessException("Sessão inválida.");
-
-        var funcionario = _funcionarioRepository.Query(x => x.UsuarioId == usuario.Id).FirstOrDefault();
-        if (funcionario is { Ativo: false })
+        if (id == auth.IdUsuario)
         {
-            throw new UnauthorizedAccessException("Usuário inativo.");
-        }
-
-        return MapearUsuarioAutenticado(usuario, token: null);
-    }
-
-    public void Excluir(int id, int usuarioSolicitanteId)
-    {
-        if (id == usuarioSolicitanteId)
-        {
-            throw new InvalidOperationException("Você não pode excluir a própria conta.");
+            throw new RegraNegocioException("Você não pode excluir a própria conta.");
         }
 
         var usuario = _usuarioRepository.FindById(id)
-                      ?? throw new InvalidOperationException("Usuário não encontrado.");
+                      ?? throw new RegraNegocioException("Usuário não encontrado.");
 
         if (usuario.IsAdmin && !_usuarioRepository.Query(x => x.IsAdmin && x.Id != id).Any())
         {
-            throw new InvalidOperationException("Não é possível excluir o último administrador do sistema.");
+            throw new RegraNegocioException("Não é possível excluir o último administrador do sistema.");
         }
 
+        var antes = JsonLog.Serializar(new { usuario.Id, usuario.Nome, usuario.NumeroTelefone, usuario.IsAdmin });
+
         _usuarioRepository.Remove(usuario);
+
+        _logService.InsereLog(auth, $"Excluiu o usuário {id} ({usuario.Nome}).", ip, usuarioAlvoId: id, antes: antes);
     }
 
-    public void Editar(int usuarioAutenticadoId, EditarUsuarioRequestDTO request)
+    public void Editar(EditarUsuarioRequestDTO request, AuthData auth, string? ip)
     {
         if (string.IsNullOrWhiteSpace(request.Nome) || string.IsNullOrWhiteSpace(request.NumeroTelefone))
         {
-            throw new InvalidOperationException("Nome e telefone são obrigatórios.");
+            throw new RegraNegocioException("Nome e telefone são obrigatórios.");
         }
 
-        var usuario = _usuarioRepository.FindById(usuarioAutenticadoId)
-                      ?? throw new InvalidOperationException("Usuário não encontrado.");
+        var usuario = _usuarioRepository.FindById(auth.IdUsuario)
+                      ?? throw new RegraNegocioException("Usuário não encontrado.");
 
         var nomeNormalizado = request.Nome.Trim();
         var telefoneNormalizado = TextoHelper.NormalizarTelefone(request.NumeroTelefone);
 
         if (nomeNormalizado.Length > TamanhoMaximoTexto)
         {
-            throw new InvalidOperationException($"O nome deve ter no máximo {TamanhoMaximoTexto} caracteres.");
+            throw new RegraNegocioException($"O nome deve ter no máximo {TamanhoMaximoTexto} caracteres.");
         }
 
         if (string.IsNullOrWhiteSpace(telefoneNormalizado) || telefoneNormalizado.Length < 10 || telefoneNormalizado.Length > 15)
         {
-            throw new InvalidOperationException("Informe um telefone válido com DDD.");
+            throw new RegraNegocioException("Informe um telefone válido com DDD.");
         }
 
         ValidarDadosUnicos(nomeNormalizado, telefoneNormalizado, idParaIgnorar: usuario.Id);
+
+        var antes = JsonLog.Serializar(new { usuario.Nome, usuario.NumeroTelefone });
 
         usuario.Nome = nomeNormalizado;
         usuario.NumeroTelefone = telefoneNormalizado;
 
         _usuarioRepository.Update(usuario);
+
+        _logService.InsereLog(auth, "Alterou os próprios dados cadastrais.", ip,
+            antes: antes,
+            depois: JsonLog.Serializar(new { usuario.Nome, usuario.NumeroTelefone }));
     }
 
-    public string AtualizarFotoPerfil(int usuarioAutenticadoId, string nomeArquivo, byte[] conteudo)
+    public string AtualizarFotoPerfil(string nomeArquivo, byte[] conteudo, AuthData auth, string? ip)
     {
         var extensoesPermitidas = new[] { ".png", ".jpg", ".jpeg", ".webp" };
         var extensao = Path.GetExtension(nomeArquivo).ToLowerInvariant();
 
         if (!extensoesPermitidas.Contains(extensao))
         {
-            throw new InvalidOperationException("Formato de imagem inválido. Envie PNG, JPG ou WebP.");
+            throw new RegraNegocioException("Formato de imagem inválido. Envie PNG, JPG ou WebP.");
         }
 
         if (conteudo is null || conteudo.Length == 0)
         {
-            throw new InvalidOperationException("Nenhuma imagem foi enviada.");
+            throw new RegraNegocioException("Nenhuma imagem foi enviada.");
         }
 
         if (conteudo.Length > ImagemHelper.TamanhoMaximoBytes)
         {
-            throw new InvalidOperationException("A imagem deve ter no máximo 2 MB.");
+            throw new RegraNegocioException("A imagem deve ter no máximo 2 MB.");
         }
 
         if (!ImagemHelper.ValidarAssinaturaImagem(conteudo))
         {
-            throw new InvalidOperationException("O arquivo enviado não é uma imagem válida.");
+            throw new RegraNegocioException("O arquivo enviado não é uma imagem válida.");
         }
 
-        var usuario = _usuarioRepository.FindById(usuarioAutenticadoId)
-                      ?? throw new InvalidOperationException("Usuário não encontrado.");
+        var usuario = _usuarioRepository.FindById(auth.IdUsuario)
+                      ?? throw new RegraNegocioException("Usuário não encontrado.");
 
         var fotoPerfil = Convert.ToBase64String(conteudo);
         usuario.FotoPerfil = fotoPerfil;
         _usuarioRepository.Update(usuario);
+
+        _logService.InsereLog(auth, "Atualizou a foto de perfil.", ip);
 
         return fotoPerfil;
     }
@@ -219,17 +194,17 @@ public class UsuariosService : IUsuariosService
 
         if (_usuarioRepository.Query(x => x.NumeroTelefone == telefone && x.Id != idIgnorar).Any())
         {
-            throw new InvalidOperationException("Já existe um cadastro para esse telefone.");
+            throw new RegraNegocioException("Já existe um cadastro para esse telefone.");
         }
 
         var nomeLower = nome.ToLowerInvariant();
         if (_usuarioRepository.Query(x => x.Nome.ToLower() == nomeLower && x.Id != idIgnorar).Any())
         {
-            throw new InvalidOperationException("Já existe um cadastro para esse usuário.");
+            throw new RegraNegocioException("Já existe um cadastro para esse usuário.");
         }
     }
 
-    private static UsuarioAutenticadoResponseDTO MapearUsuarioAutenticado(Usuarios usuario, string? token)
+    internal static UsuarioAutenticadoResponseDTO MapearUsuarioAutenticado(Usuarios usuario)
         => new()
         {
             Id = usuario.Id,
@@ -237,7 +212,6 @@ public class UsuariosService : IUsuariosService
             Usuario = usuario.Nome,
             NumeroTelefone = usuario.NumeroTelefone,
             IsAdmin = usuario.IsAdmin,
-            FotoPerfil = usuario.FotoPerfil,
-            Token = token
+            FotoPerfil = usuario.FotoPerfil
         };
 }

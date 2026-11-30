@@ -1,107 +1,46 @@
-using App.Api.Extensions;
+using App.Api.Erros;
 using App.Domain.DTO;
+using App.Domain.Enums;
 using App.Domain.Interfaces.Application;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace App.Api.Controllers;
 
-[ApiController]
-[Route("Funcionarios")]
-public class FuncionariosController : ControllerBase
+[Route("[controller]")]
+public class FuncionariosController : BarberShopControllerBase
 {
-    private readonly IFuncionariosService _funcionariosService;
-    private readonly ILogger<FuncionariosController> _logger;
+    private readonly IFuncionariosService _service;
 
-    public FuncionariosController(IFuncionariosService funcionariosService, ILogger<FuncionariosController> logger)
+    public FuncionariosController(IFuncionariosService service)
     {
-        _funcionariosService = funcionariosService;
-        _logger = logger;
+        _service = service;
     }
 
-    [Authorize(Roles = "Admin")]
     [HttpGet("Listar")]
-    public ActionResult<RetornoApi<IEnumerable<FuncionarioResponseDTO>>> Listar()
-    {
-        try
-        {
-            var registros = _funcionariosService.Listar();
-            return Ok(RetornoApi<IEnumerable<FuncionarioResponseDTO>>.Sucesso(registros));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao listar funcionários.");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi<IEnumerable<FuncionarioResponseDTO>>.Erro("Não foi possível listar os funcionários."));
-        }
-    }
+    [Authorize(Policy = nameof(TipoUsuario.Administrador))]
+    public ActionResult<RetornoApi> Listar()
+        => Ok(RetornoApi.Sucesso(_service.Listar()));
 
-    [AllowAnonymous]
     [HttpGet("ListarAtivos")]
-    public ActionResult<RetornoApi<IEnumerable<FuncionarioPublicoResponseDTO>>> ListarAtivos()
-    {
-        try
-        {
-            var registros = _funcionariosService.ListarAtivos();
-            return Ok(RetornoApi<IEnumerable<FuncionarioPublicoResponseDTO>>.Sucesso(registros));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao listar funcionários ativos.");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi<IEnumerable<FuncionarioPublicoResponseDTO>>.Erro("Não foi possível carregar os profissionais."));
-        }
-    }
+    [AllowAnonymous]
+    public ActionResult<RetornoApi> ListarAtivos()
+        => Ok(RetornoApi.Sucesso(_service.ListarAtivos()));
 
-    [Authorize(Roles = "Admin")]
     [HttpPost("Cadastrar")]
+    [Authorize(Policy = nameof(TipoUsuario.Administrador))]
+    [MensagemConflito("Já existe um cadastro com o nome ou telefone informado.")]
     public ActionResult<RetornoApi> Cadastrar([FromBody] CadastrarFuncionarioRequestDTO request)
     {
-        try
-        {
-            _funcionariosService.Cadastrar(request);
-            return Ok(RetornoApi.Sucesso("Funcionário cadastrado com sucesso."));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return BadRequest(RetornoApi.Aviso(ex.Message));
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            return Conflict(RetornoApi.Aviso("Já existe um cadastro com o nome ou telefone informado."));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao cadastrar funcionário.");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi.Erro("Não foi possível cadastrar o funcionário."));
-        }
+        _service.Cadastrar(request, ObterAuth(), ObterIp());
+        return Ok(RetornoApi.Sucesso(message: "Funcionário cadastrado com sucesso."));
     }
 
-    [Authorize(Roles = "Admin")]
     [HttpPost("AlterarStatus")]
+    [Authorize(Policy = nameof(TipoUsuario.Administrador))]
     public ActionResult<RetornoApi> AlterarStatus([FromQuery] int id, [FromQuery] bool ativo)
     {
-        try
-        {
-            _funcionariosService.AlterarStatus(id, ativo, User.ObterUsuarioId());
-            return Ok(RetornoApi.Sucesso("Status do funcionário atualizado."));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return BadRequest(RetornoApi.Aviso(ex.Message));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(RetornoApi.Erro(ex.Message));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao alterar status do funcionário {FuncionarioId}.", id);
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi.Erro("Não foi possível alterar o status do funcionário."));
-        }
+        _service.AlterarStatus(id, ativo, ObterAuth(), ObterIp());
+        return Ok(RetornoApi.Sucesso(message: "Status do funcionário atualizado."));
     }
 }

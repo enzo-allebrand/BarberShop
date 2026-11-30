@@ -1,4 +1,3 @@
-using App.Api.Extensions;
 using App.Domain.DTO;
 using App.Domain.Interfaces.Application;
 using Microsoft.AspNetCore.Authorization;
@@ -6,85 +5,33 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace App.Api.Controllers;
 
-[ApiController]
+// Horários fixos do próprio usuário: o id do usuário vem sempre do token (anti-IDOR).
+[Route("[controller]")]
 [Authorize]
-[Route("HorariosFixos")]
-public class HorariosFixosController : ControllerBase
+public class HorariosFixosController : BarberShopControllerBase
 {
-    private readonly IHorariosFixosService _horariosFixosService;
-    private readonly ILogger<HorariosFixosController> _logger;
+    private readonly IHorariosFixosService _service;
 
-    public HorariosFixosController(IHorariosFixosService horariosFixosService, ILogger<HorariosFixosController> logger)
+    public HorariosFixosController(IHorariosFixosService service)
     {
-        _horariosFixosService = horariosFixosService;
-        _logger = logger;
+        _service = service;
     }
 
     [HttpGet("ListarPorUsuario")]
-    public ActionResult<RetornoApi<IEnumerable<HorarioFixoResponseDTO>>> ListarPorUsuario()
-    {
-        try
-        {
-            var horarios = _horariosFixosService.ListarPorUsuario(User.ObterUsuarioId());
-            return Ok(RetornoApi<IEnumerable<HorarioFixoResponseDTO>>.Sucesso(horarios));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(RetornoApi<IEnumerable<HorarioFixoResponseDTO>>.Erro(ex.Message));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao listar horários fixos do usuário.");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi<IEnumerable<HorarioFixoResponseDTO>>.Erro("Não foi possível carregar os horários fixos."));
-        }
-    }
+    public ActionResult<RetornoApi> ListarPorUsuario()
+        => Ok(RetornoApi.Sucesso(_service.ListarPorUsuario(ObterAuth())));
 
     [HttpPost("Incluir")]
     public ActionResult<RetornoApi> Incluir([FromBody] IncluirHorarioFixoRequestDTO request)
     {
-        try
-        {
-            _horariosFixosService.Incluir(User.ObterUsuarioId(), request);
-            return Ok(RetornoApi.Sucesso("Horário fixo incluído com sucesso."));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return BadRequest(RetornoApi.Aviso(ex.Message));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(RetornoApi.Erro(ex.Message));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao incluir horário fixo.");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi.Erro("Não foi possível salvar o horário fixo."));
-        }
+        _service.Incluir(request, ObterAuth(), ObterIp());
+        return Ok(RetornoApi.Sucesso(message: "Horário fixo incluído com sucesso."));
     }
 
     [HttpDelete("Excluir")]
     public ActionResult<RetornoApi> Excluir([FromQuery] int id)
     {
-        try
-        {
-            _horariosFixosService.Excluir(id, User.ObterUsuarioId(), User.EhAdmin());
-            return Ok(RetornoApi.Sucesso("Horário fixo removido com sucesso."));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return BadRequest(RetornoApi.Aviso(ex.Message));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(RetornoApi.Erro(ex.Message));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao excluir horário fixo {HorarioFixoId}.", id);
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi.Erro("Não foi possível remover o horário fixo."));
-        }
+        _service.Excluir(id, ObterAuth(), ObterIp());
+        return Ok(RetornoApi.Sucesso(message: "Horário fixo removido com sucesso."));
     }
 }

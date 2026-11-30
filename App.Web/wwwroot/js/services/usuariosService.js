@@ -2,14 +2,6 @@
     return Post('Usuarios/Cadastrar', payload);
 }
 
-async function Usuarios_Logar(payload) {
-    return extrairDadosRetorno(await Post('Usuarios/Logar', payload));
-}
-
-async function Usuarios_LogarAdmin(payload) {
-    return extrairDadosRetorno(await Post('Usuarios/LogarAdmin', payload));
-}
-
 async function Usuarios_Me() {
     return extrairDadosRetorno(await Get('Usuarios/Me'));
 }

@@ -1,8 +1,8 @@
 ﻿using System.Linq.Expressions;
-using App.Domain.Interfaces.Repository;
+using App.Domain.Interfaces.Repositories;
 using Microsoft.EntityFrameworkCore;
 
-namespace App.Persistence;
+namespace App.Persistence.Repositories;
 
 public class RepositoryBase<TEntity> : IRepositoryBase<TEntity> where TEntity : class
 {
