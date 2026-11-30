@@ -1,21 +1,59 @@
 using System.Reflection;
+using App.Api;
+using App.Api.Auth;
 using App.Api.Controllers;
+using App.Api.Erros;
 using App.Domain.DTO;
+using App.Domain.DTO.Auth;
 using App.Domain.Enums;
+using App.Domain.Exceptions;
 using App.Domain.Interfaces.Application;
 using App.Tests.Helpers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.Extensions.Logging.Abstractions;
-using Moq;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using NSubstitute;
 using Xunit;
 
 namespace App.Tests.Security;
 
 public class ControllersSecurityAndRetornoApiTests
 {
+    private const string CodigoErroTeste = "ABCD2345";
+
+    private readonly ILogErroService _logErroService = Substitute.For<ILogErroService>();
+    private readonly JwtIssuerOptions _jwtOptions = MockHelper.CriarJwtOptions();
+
+    public ControllersSecurityAndRetornoApiTests()
+    {
+        _logErroService.Registrar(Arg.Any<Exception>(), Arg.Any<ContextoErro>()).Returns(CodigoErroTeste);
+    }
+
+    private ErroApi CriarErroApi(string ambiente = "Production")
+    {
+        var env = Substitute.For<IWebHostEnvironment>();
+        env.EnvironmentName.Returns(ambiente);
+        return new ErroApi(_logErroService, Options.Create(_jwtOptions), env);
+    }
+
+    private ControllerContext CriarContexto(AuthData? auth = null)
+        => MockHelper.CriarControllerContext(auth, _jwtOptions);
+
+    private static Type[] TodosControllers()
+        => typeof(BarberShopControllerBase).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(ControllerBase).IsAssignableFrom(t))
+            .ToArray();
+
     /* =====================================================================
      * 1. AUDITORIA AUTOMATIZADA DE RBAC E RATE LIMIT EM TODOS OS CONTROLLERS
      * ===================================================================== */
@@ -34,15 +72,31 @@ public class ControllersSecurityAndRetornoApiTests
     [InlineData(typeof(ServicosController), nameof(ServicosController.Incluir))]
     [InlineData(typeof(ServicosController), nameof(ServicosController.AlterarStatus))]
     [InlineData(typeof(UsuariosController), nameof(UsuariosController.Excluir))]
-    public void EndpointsAdministrativos_DevemExigirRoleAdmin(Type controllerType, string actionName)
+    public void EndpointsAdministrativos_DevemExigirPolicyAdministrador(Type controllerType, string actionName)
     {
         var method = controllerType.GetMethod(actionName);
         Assert.NotNull(method);
 
         var authorizeAttr = method!.GetCustomAttribute<AuthorizeAttribute>();
         Assert.NotNull(authorizeAttr);
-        Assert.Equal("Admin", authorizeAttr!.Roles);
+        Assert.Equal(nameof(TipoUsuario.Administrador), authorizeAttr!.Policy);
+        Assert.Equal("Administrador", authorizeAttr.Policy);
         Assert.Null(method.GetCustomAttribute<AllowAnonymousAttribute>());
+        Assert.Null(controllerType.GetCustomAttribute<AllowAnonymousAttribute>());
+    }
+
+    [Fact]
+    public void NenhumController_DeveUsarRolesNoAuthorize()
+    {
+        var authorizes = TodosControllers()
+            .SelectMany(t => t.GetCustomAttributes<AuthorizeAttribute>()
+                .Concat(t.GetMethods().SelectMany(m => m.GetCustomAttributes<AuthorizeAttribute>())))
+            .ToList();
+
+        Assert.NotEmpty(authorizes);
+        Assert.All(authorizes, a => Assert.Null(a.Roles));
+        Assert.All(authorizes.Where(a => a.Policy is not null),
+            a => Assert.True(Enum.TryParse<TipoUsuario>(a.Policy, out _), $"Policy desconhecida: {a.Policy}"));
     }
 
     [Theory]
@@ -65,129 +119,375 @@ public class ControllersSecurityAndRetornoApiTests
     }
 
     [Theory]
-    [InlineData(typeof(UsuariosController), nameof(UsuariosController.Logar), "auth")]
-    [InlineData(typeof(UsuariosController), nameof(UsuariosController.LogarAdmin), "auth")]
-    [InlineData(typeof(UsuariosController), nameof(UsuariosController.Cadastrar), "auth")]
-    [InlineData(typeof(AgendamentosController), nameof(AgendamentosController.Incluir), "agendamento")]
+    [InlineData(typeof(LoginController), nameof(LoginController.Logar), Startup.PoliticaLogin)]
+    [InlineData(typeof(LoginController), nameof(LoginController.LogarAdmin), Startup.PoliticaLogin)]
+    [InlineData(typeof(UsuariosController), nameof(UsuariosController.Cadastrar), Startup.PoliticaLogin)]
+    [InlineData(typeof(AgendamentosController), nameof(AgendamentosController.Incluir), Startup.PoliticaAgendamento)]
     public void EndpointsPublicosSensiveis_DevemPossuirRateLimiting(Type controllerType, string actionName, string policyEsperada)
     {
         var method = controllerType.GetMethod(actionName);
         Assert.NotNull(method);
 
-        var rateLimitAttr = method!.GetCustomAttribute<EnableRateLimitingAttribute>();
+        var rateLimitAttr = method!.GetCustomAttribute<EnableRateLimitingAttribute>()
+                            ?? controllerType.GetCustomAttribute<EnableRateLimitingAttribute>();
         Assert.NotNull(rateLimitAttr);
         Assert.Equal(policyEsperada, rateLimitAttr!.PolicyName);
+        Assert.Null(method.GetCustomAttribute<DisableRateLimitingAttribute>());
+    }
+
+    [Fact]
+    public void PoliticasDeRateLimit_DevemTerNomesEsperados()
+    {
+        Assert.Equal("login", Startup.PoliticaLogin);
+        Assert.Equal("agendamento", Startup.PoliticaAgendamento);
+    }
+
+    [Fact]
+    public void LoginController_DeveSerAnonimo()
+    {
+        Assert.NotNull(typeof(LoginController).GetCustomAttribute<AllowAnonymousAttribute>());
+        Assert.Null(typeof(LoginController).GetCustomAttribute<AuthorizeAttribute>());
     }
 
     [Theory]
     [InlineData(typeof(AgendamentosController))]
     [InlineData(typeof(FuncionariosController))]
     [InlineData(typeof(HorariosFixosController))]
+    [InlineData(typeof(LoginController))]
     [InlineData(typeof(ParametrosController))]
     [InlineData(typeof(ServicosController))]
     [InlineData(typeof(UsuariosController))]
     public void TodosControllers_DevemPossuirApiControllerAttribute(Type controllerType)
     {
-        Assert.NotNull(controllerType.GetCustomAttribute<ApiControllerAttribute>());
+        // [ApiController] herdado do BarberShopControllerBase
+        Assert.True(typeof(BarberShopControllerBase).IsAssignableFrom(controllerType));
+        Assert.NotNull(controllerType.GetCustomAttribute<ApiControllerAttribute>(inherit: true));
+    }
+
+    [Fact]
+    public void TodosControllersDeNegocio_DevemHerdarDoBarberShopControllerBase()
+    {
+        var foraDaBase = TodosControllers()
+            .Where(t => t != typeof(ErrorController) && !typeof(BarberShopControllerBase).IsAssignableFrom(t))
+            .Select(t => t.Name)
+            .ToList();
+
+        Assert.Empty(foraDaBase);
     }
 
     /* =====================================================================
-     * 2. TESTES DE RETORNO TIPADO (RetornoApi: Sucesso / Aviso / Erro) E IDOR
+     * 2. MAPEAMENTO DE ERROS (ErroApi -> RetornoApi + HTTP status)
      * ===================================================================== */
 
     [Fact]
-    public void AgendamentosController_Incluir_RegraDeNegocioDeveRetornar400ComTipoAviso()
+    public void ErroApi_RegraDeNegocioDeveRetornar400ComStatusAvisoSemLog()
     {
-        var service = new Mock<IAgendamentosService>();
-        service.Setup(s => s.Incluir(It.IsAny<CriarAgendamentoRequest>()))
-            .Throws(new InvalidOperationException("O horário selecionado não está mais disponível."));
+        var resultado = CriarErroApi().Tratar(new RegraNegocioException("O horário selecionado não está mais disponível."), new DefaultHttpContext());
 
-        var controller = new AgendamentosController(service.Object, NullLogger<AgendamentosController>.Instance);
-
-        var actionResult = controller.Incluir(new CriarAgendamentoRequest());
-
-        var badRequest = Assert.IsType<BadRequestObjectResult>(actionResult.Result);
-        var retorno = Assert.IsType<RetornoApi>(badRequest.Value);
-        Assert.Equal(TipoRetornoApi.Aviso, retorno.Tipo);
-        Assert.Equal("O horário selecionado não está mais disponível.", retorno.Mensagem);
+        Assert.Equal(StatusCodes.Status400BadRequest, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusAviso, retorno.Status);
+        Assert.Equal("aviso", retorno.Status);
+        Assert.Equal("O horário selecionado não está mais disponível.", retorno.Message);
+        Assert.Null(retorno.CodigoErro);
+        _logErroService.DidNotReceiveWithAnyArgs().Registrar(default!, default!);
     }
 
     [Fact]
-    public void AgendamentosController_Incluir_ExcecaoInesperadaDeveRetornar500ComTipoErroSemVazarDetalhes()
+    public void ErroApi_NaoAutenticadoDeveRetornar401ComStatusErroSemLog()
     {
-        var service = new Mock<IAgendamentosService>();
-        service.Setup(s => s.Incluir(It.IsAny<CriarAgendamentoRequest>()))
-            .Throws(new Exception("Connection string password leaked here"));
+        var resultado = CriarErroApi().Tratar(new NaoAutenticadoException("Usuário ou senha inválidos."), new DefaultHttpContext());
 
-        var controller = new AgendamentosController(service.Object, NullLogger<AgendamentosController>.Instance);
+        Assert.Equal(StatusCodes.Status401Unauthorized, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusErro, retorno.Status);
+        Assert.Equal("Usuário ou senha inválidos.", retorno.Message);
+        Assert.Null(retorno.Data);
+        Assert.Null(retorno.Token);
+        _logErroService.DidNotReceiveWithAnyArgs().Registrar(default!, default!);
+    }
 
-        var actionResult = controller.Incluir(new CriarAgendamentoRequest());
+    [Fact]
+    public void ErroApi_AcessoNegadoDeveRetornar403ComStatusAcessoNegadoSemLog()
+    {
+        var resultado = CriarErroApi().Tratar(new AcessoNegadoException("Usuário sem permissão para acessar o painel administrativo."), new DefaultHttpContext());
 
-        var serverError = Assert.IsType<ObjectResult>(actionResult.Result);
-        Assert.Equal(StatusCodes.Status500InternalServerError, serverError.StatusCode);
-        var retorno = Assert.IsType<RetornoApi>(serverError.Value);
-        Assert.Equal(TipoRetornoApi.Erro, retorno.Tipo);
-        Assert.DoesNotContain("password", retorno.Mensagem, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(StatusCodes.Status403Forbidden, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusAcessoNegado, retorno.Status);
+        Assert.Equal("acesso_negado", retorno.Status);
+        Assert.Null(retorno.Data);
+        Assert.Null(retorno.Token);
+        _logErroService.DidNotReceiveWithAnyArgs().Registrar(default!, default!);
+    }
+
+    [Fact]
+    public void ErroApi_ExcecaoInesperadaDeveRetornar500GenericoComCodigoErroSemVazarDetalhes()
+    {
+        var httpContext = MockHelper.CriarControllerContext(new AuthData(7, TipoUsuario.Cliente), _jwtOptions).HttpContext;
+        httpContext.Request.Method = "POST";
+        httpContext.Request.Path = "/Agendamentos/Incluir";
+        var erro = new Exception("Connection string password leaked here");
+
+        var resultado = CriarErroApi().Tratar(erro, httpContext);
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusErro, retorno.Status);
+        Assert.Equal(ErroApi.MensagemGenerica, retorno.Message);
+        Assert.DoesNotContain("password", retorno.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(CodigoErroTeste, retorno.CodigoErro);
+
+        // O erro real vai para o LogErro com o usuário do token e a rota
+        _logErroService.Received(1).Registrar(erro, Arg.Is<ContextoErro>(c =>
+            c.UsuarioId == 7 && c.Metodo == "POST" && c.Rota == "/Agendamentos/Incluir" && c.Ip == MockHelper.IpTeste));
+    }
+
+    [Fact]
+    public void ErroApi_EmDevelopmentDeveMostrarMensagemRealMasAindaRegistrarCodigo()
+    {
+        var resultado = CriarErroApi("Development").Tratar(new Exception("detalhe técnico"), new DefaultHttpContext());
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal("detalhe técnico", retorno.Message);
+        Assert.Equal(CodigoErroTeste, retorno.CodigoErro);
+    }
+
+    [Fact]
+    public void ErroApi_ExcecaoDeDominioEmbrulhadaDeveSerDesembrulhada()
+    {
+        var resultado = CriarErroApi().Tratar(new AggregateException(new RegraNegocioException("Serviço não encontrado.")), new DefaultHttpContext());
+
+        Assert.Equal(StatusCodes.Status400BadRequest, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusAviso, retorno.Status);
+        Assert.Equal("Serviço não encontrado.", retorno.Message);
+    }
+
+    [Fact]
+    public void ErroApi_TokenInvalidoNoHeaderNaoImpedeRegistroDoErro()
+    {
+        var httpContext = MockHelper.CriarControllerContext(authorizationHeader: "Bearer token-falso", jwtOptions: _jwtOptions).HttpContext;
+
+        var resultado = CriarErroApi().Tratar(new Exception("falha"), httpContext);
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, resultado.StatusCode);
+        _logErroService.Received(1).Registrar(Arg.Any<Exception>(), Arg.Is<ContextoErro>(c => c.UsuarioId == null));
+    }
+
+    [Theory]
+    [InlineData("Este horário acabou de ser reservado.", "Este horário acabou de ser reservado.")]
+    [InlineData(null, ErroApi.MensagemConflitoPadrao)]
+    public void ErroApi_IndiceUnicoVioladoDeveRetornar409ComMensagemDaAction(string? mensagemConflito, string mensagemEsperada)
+    {
+        var resultado = CriarErroApi().Tratar(CriarViolacaoIndiceUnico(), new DefaultHttpContext(), mensagemConflito);
+
+        Assert.Equal(StatusCodes.Status409Conflict, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusAviso, retorno.Status);
+        Assert.Equal(mensagemEsperada, retorno.Message);
+        _logErroService.DidNotReceiveWithAnyArgs().Registrar(default!, default!);
+    }
+
+    [Fact]
+    public void RetornoApi_FabricasDevemMontarStatusCorretos()
+    {
+        var sucesso = RetornoApi.Sucesso(new { Id = 1 }, "ok", "tok");
+        Assert.Equal("success", sucesso.Status);
+        Assert.Equal("ok", sucesso.Message);
+        Assert.Equal("tok", sucesso.Token);
+        Assert.NotNull(sucesso.Data);
+
+        Assert.Equal(RetornoApi.StatusAviso, RetornoApi.Erro(new RegraNegocioException("a")).Status);
+        Assert.Equal(RetornoApi.StatusAcessoNegado, RetornoApi.Erro(new AcessoNegadoException("b")).Status);
+        Assert.Equal(RetornoApi.StatusErro, RetornoApi.Erro(new NaoAutenticadoException("c")).Status);
+        Assert.Equal(RetornoApi.StatusErro, RetornoApi.Erro("d").Status);
+    }
+
+    [Fact]
+    public async Task LogErroActionFilter_DeveTraduzirExcecaoDaActionUsandoMensagemConflito()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(CriarErroApi());
+        var httpContext = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+
+        var descriptor = new ControllerActionDescriptor
+        {
+            EndpointMetadata = [new MensagemConflitoAttribute("Este horário acabou de ser reservado. Escolha outro horário disponível.")],
+            Parameters = []
+        };
+        var actionContext = new ActionContext(httpContext, new RouteData(), descriptor);
+        var argumentos = new Dictionary<string, object?> { ["id"] = 10 };
+        var executando = new ActionExecutingContext(actionContext, [], argumentos, controller: new object());
+
+        ActionExecutedContext? executado = null;
+        await new LogErroActionFilter().OnActionExecutionAsync(executando, () =>
+        {
+            executado = new ActionExecutedContext(actionContext, [], new object()) { Exception = CriarViolacaoIndiceUnico() };
+            return Task.FromResult(executado);
+        });
+
+        Assert.NotNull(executado);
+        Assert.True(executado!.ExceptionHandled);
+        var resultado = Assert.IsType<ObjectResult>(executado.Result);
+        Assert.Equal(StatusCodes.Status409Conflict, resultado.StatusCode);
+        Assert.Equal("Este horário acabou de ser reservado. Escolha outro horário disponível.", Assert.IsType<RetornoApi>(resultado.Value).Message);
+
+        // Parâmetros da action guardados para o log de erros
+        var parametros = Assert.IsAssignableFrom<IDictionary<string, object?>>(httpContext.Items[LogErroActionFilter.ChaveParametros]);
+        Assert.Equal(10, parametros["id"]);
+    }
+
+    private static DbUpdateException CriarViolacaoIndiceUnico()
+        => new("Falha ao salvar", new PostgresException("duplicate key value", "ERROR", "ERROR", PostgresErrorCodes.UniqueViolation));
+
+    /* =====================================================================
+     * 3. CONTROLLERS: RETORNO TIPADO, TOKEN E IDOR
+     * ===================================================================== */
+
+    [Fact]
+    public void AgendamentosController_Incluir_RegraDeNegocioDeveVirar400ComStatusAviso()
+    {
+        var service = Substitute.For<IAgendamentosService>();
+        service.When(s => s.Incluir(Arg.Any<CriarAgendamentoRequest>(), Arg.Any<AuthData?>(), Arg.Any<string?>()))
+            .Do(_ => throw new RegraNegocioException("O horário selecionado não está mais disponível."));
+
+        var controller = new AgendamentosController(service) { ControllerContext = CriarContexto() };
+
+        // Sem try/catch na action: a exceção sobe para o LogErroActionFilter/ErroApi
+        var ex = Assert.Throws<RegraNegocioException>(() => controller.Incluir(new CriarAgendamentoRequest()));
+        var resultado = CriarErroApi().Tratar(ex, controller.HttpContext);
+
+        Assert.Equal(StatusCodes.Status400BadRequest, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusAviso, retorno.Status);
+        Assert.Equal("O horário selecionado não está mais disponível.", retorno.Message);
+    }
+
+    [Fact]
+    public void AgendamentosController_Incluir_AnonimoDeveRepassarAuthNuloEIp()
+    {
+        var service = Substitute.For<IAgendamentosService>();
+        var controller = new AgendamentosController(service) { ControllerContext = CriarContexto() };
+        var request = new CriarAgendamentoRequest();
+
+        var actionResult = controller.Incluir(request);
+
+        var ok = Assert.IsType<OkObjectResult>(actionResult.Result);
+        Assert.Equal(RetornoApi.StatusSucesso, Assert.IsType<RetornoApi>(ok.Value).Status);
+        service.Received(1).Incluir(request, null, MockHelper.IpTeste);
+    }
+
+    [Fact]
+    public void AgendamentosController_Incluir_TokenForjadoEmRotaAnonimaDeveSerTratadoComoAnonimo()
+    {
+        var service = Substitute.For<IAgendamentosService>();
+        var tokenForjado = MockHelper.CriarJwtOptions("OutraChaveSecretaComMaisDeTrintaEDoisBytes_Atacante!")
+            .Token(new AuthData(1, TipoUsuario.Administrador));
+        var controller = new AgendamentosController(service)
+        {
+            ControllerContext = MockHelper.CriarControllerContext(jwtOptions: _jwtOptions, authorizationHeader: "Bearer " + tokenForjado)
+        };
+        var request = new CriarAgendamentoRequest();
+
+        controller.Incluir(request);
+
+        service.Received(1).Incluir(request, null, MockHelper.IpTeste);
     }
 
     [Fact]
     public void AgendamentosController_AprovarSolicitacao_SucessoDeveRetornarDadosTipados()
     {
-        var service = new Mock<IAgendamentosService>();
-        service.Setup(s => s.AprovarSolicitacao(10)).Returns("https://wa.me/55999990000?text=ok");
+        var service = Substitute.For<IAgendamentosService>();
+        service.AprovarSolicitacao(10, Arg.Any<AuthData>(), Arg.Any<string?>()).Returns("https://wa.me/55999990000?text=ok");
 
-        var controller = new AgendamentosController(service.Object, NullLogger<AgendamentosController>.Instance);
+        var controller = new AgendamentosController(service)
+        {
+            ControllerContext = CriarContexto(new AuthData(1, TipoUsuario.Administrador))
+        };
 
         var actionResult = controller.AprovarSolicitacao(10);
 
         var ok = Assert.IsType<OkObjectResult>(actionResult.Result);
-        var retorno = Assert.IsType<RetornoApi<AprovarSolicitacaoResponseDTO>>(ok.Value);
-        Assert.Equal(TipoRetornoApi.Sucesso, retorno.Tipo);
-        Assert.Equal("https://wa.me/55999990000?text=ok", retorno.Dados?.Url);
+        var retorno = Assert.IsType<RetornoApi>(ok.Value);
+        Assert.Equal(RetornoApi.StatusSucesso, retorno.Status);
+        var dados = Assert.IsType<AprovarSolicitacaoResponseDTO>(retorno.Data);
+        Assert.Equal("https://wa.me/55999990000?text=ok", dados.Url);
+        service.Received(1).AprovarSolicitacao(10, Arg.Is<AuthData>(a => a.IdUsuario == 1 && a.EhAdministrador), MockHelper.IpTeste);
     }
 
     [Fact]
-    public void UsuariosController_LogarAdmin_UsuarioComumDeveReceber403ComTipoErro()
+    public void LoginController_Logar_SucessoDeveRetornarUsuarioETokenValido()
     {
-        var service = new Mock<IUsuariosService>();
-        service.Setup(s => s.Logar(It.IsAny<LoginUsuarioRequestDTO>()))
-            .Returns(new UsuarioAutenticadoResponseDTO { Id = 2, Nome = "Cliente", IsAdmin = false, Token = "tok" });
+        var service = Substitute.For<ILoginService>();
+        var usuario = new UsuarioAutenticadoResponseDTO { Id = 10, Nome = "Admin", IsAdmin = true };
+        service.Logar(Arg.Any<LoginUsuarioRequestDTO>(), Arg.Any<string?>())
+            .Returns(new LoginResultadoDTO { Auth = new AuthData(10, TipoUsuario.Administrador), Usuario = usuario });
 
-        var controller = new UsuariosController(service.Object, NullLogger<UsuariosController>.Instance);
+        var controller = new LoginController(service) { ControllerContext = CriarContexto() };
 
-        var actionResult = controller.LogarAdmin(new LoginUsuarioRequestDTO { Usuario = "Cliente", Senha = "123" });
+        var actionResult = controller.Logar(new LoginUsuarioRequestDTO { Usuario = "admin", Senha = "Admin@123" });
 
-        var forbidden = Assert.IsType<ObjectResult>(actionResult.Result);
-        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
-        var retorno = Assert.IsType<RetornoApi<UsuarioAutenticadoResponseDTO>>(forbidden.Value);
-        Assert.Equal(TipoRetornoApi.Erro, retorno.Tipo);
-        Assert.Null(retorno.Dados);
+        var ok = Assert.IsType<OkObjectResult>(actionResult.Result);
+        var retorno = Assert.IsType<RetornoApi>(ok.Value);
+        Assert.Equal(RetornoApi.StatusSucesso, retorno.Status);
+        Assert.Same(usuario, retorno.Data);
+        Assert.False(string.IsNullOrWhiteSpace(retorno.Token));
+
+        var auth = _jwtOptions.GetAuthData("Bearer " + retorno.Token);
+        Assert.Equal(10, auth.IdUsuario);
+        Assert.Equal(TipoUsuario.Administrador, auth.Permissao);
+        service.Received(1).Logar(Arg.Any<LoginUsuarioRequestDTO>(), MockHelper.IpTeste);
     }
 
     [Fact]
-    public void UsuariosController_Logar_CredenciaisInvalidasDevemRetornar401ComTipoErro()
+    public void LoginController_LogarAdmin_UsuarioComumDeveReceber403ComStatusAcessoNegadoSemToken()
     {
-        var service = new Mock<IUsuariosService>();
-        service.Setup(s => s.Logar(It.IsAny<LoginUsuarioRequestDTO>()))
-            .Throws(new UnauthorizedAccessException("Usuário ou senha inválidos."));
+        var service = Substitute.For<ILoginService>();
+        service.LogarAdmin(Arg.Any<LoginUsuarioRequestDTO>(), Arg.Any<string?>())
+            .Returns(_ => throw new AcessoNegadoException("Usuário sem permissão para acessar o painel administrativo."));
 
-        var controller = new UsuariosController(service.Object, NullLogger<UsuariosController>.Instance);
+        var controller = new LoginController(service) { ControllerContext = CriarContexto() };
 
-        var actionResult = controller.Logar(new LoginUsuarioRequestDTO { Usuario = "x", Senha = "y" });
+        var ex = Assert.Throws<AcessoNegadoException>(() =>
+            controller.LogarAdmin(new LoginUsuarioRequestDTO { Usuario = "Cliente", Senha = "123" }));
+        var resultado = CriarErroApi().Tratar(ex, controller.HttpContext);
 
-        var unauth = Assert.IsType<UnauthorizedObjectResult>(actionResult.Result);
-        var retorno = Assert.IsType<RetornoApi<UsuarioAutenticadoResponseDTO>>(unauth.Value);
-        Assert.Equal(TipoRetornoApi.Erro, retorno.Tipo);
-        Assert.Equal("Usuário ou senha inválidos.", retorno.Mensagem);
+        Assert.Equal(StatusCodes.Status403Forbidden, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusAcessoNegado, retorno.Status);
+        Assert.Null(retorno.Data);
+        Assert.Null(retorno.Token);
     }
 
     [Fact]
-    public void UsuariosController_Editar_DeveRepassarApenasIdDasClaimsJwtIgnorandoBodyId_PrevencaoIDOR()
+    public void LoginController_Logar_CredenciaisInvalidasDevemRetornar401ComStatusErro()
     {
-        var service = new Mock<IUsuariosService>();
-        var controller = new UsuariosController(service.Object, NullLogger<UsuariosController>.Instance)
+        var service = Substitute.For<ILoginService>();
+        service.Logar(Arg.Any<LoginUsuarioRequestDTO>(), Arg.Any<string?>())
+            .Returns(_ => throw new NaoAutenticadoException("Usuário ou senha inválidos."));
+
+        var controller = new LoginController(service) { ControllerContext = CriarContexto() };
+
+        var ex = Assert.Throws<NaoAutenticadoException>(() =>
+            controller.Logar(new LoginUsuarioRequestDTO { Usuario = "x", Senha = "y" }));
+        var resultado = CriarErroApi().Tratar(ex, controller.HttpContext);
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, resultado.StatusCode);
+        var retorno = Assert.IsType<RetornoApi>(resultado.Value);
+        Assert.Equal(RetornoApi.StatusErro, retorno.Status);
+        Assert.Equal("Usuário ou senha inválidos.", retorno.Message);
+        Assert.Null(retorno.Token);
+    }
+
+    [Fact]
+    public void UsuariosController_Editar_DeveRepassarApenasAuthDoJwtIgnorandoBodyId_PrevencaoIDOR()
+    {
+        var service = Substitute.For<IUsuariosService>();
+        var controller = new UsuariosController(service)
         {
-            ControllerContext = MockHelper.CriarControllerContextAutenticado(usuarioId: 7, nome: "Alice", isAdmin: false)
+            ControllerContext = CriarContexto(new AuthData(7, TipoUsuario.Cliente))
         };
 
         var requestAdulterado = new EditarUsuarioRequestDTO { Id = 999, Nome = "Alice", NumeroTelefone = "55999990000" };
@@ -195,50 +495,71 @@ public class ControllersSecurityAndRetornoApiTests
 
         var ok = Assert.IsType<OkObjectResult>(actionResult.Result);
         var retorno = Assert.IsType<RetornoApi>(ok.Value);
-        Assert.Equal(TipoRetornoApi.Sucesso, retorno.Tipo);
+        Assert.Equal(RetornoApi.StatusSucesso, retorno.Status);
 
         // Confirma que o controller passou 7 (do JWT), jamais 999 (do payload)!
-        service.Verify(s => s.Editar(7, requestAdulterado), Times.Once);
-        service.Verify(s => s.Editar(999, It.IsAny<EditarUsuarioRequestDTO>()), Times.Never);
+        service.Received(1).Editar(requestAdulterado, Arg.Is<AuthData>(a => a.IdUsuario == 7 && a.Permissao == TipoUsuario.Cliente), MockHelper.IpTeste);
+        service.DidNotReceive().Editar(Arg.Any<EditarUsuarioRequestDTO>(), Arg.Is<AuthData>(a => a.IdUsuario == 999), Arg.Any<string?>());
     }
 
     [Fact]
-    public void HorariosFixosController_ListarEExcluir_DeveSempreUsarClaimsDoJwt_PrevencaoIDOR()
+    public void UsuariosController_SemTokenOuComTokenForjadoNaoDeveChamarService()
     {
-        var service = new Mock<IHorariosFixosService>();
-        service.Setup(s => s.ListarPorUsuario(12)).Returns([]);
+        var service = Substitute.For<IUsuariosService>();
+        var semToken = new UsuariosController(service) { ControllerContext = CriarContexto() };
 
-        var controller = new HorariosFixosController(service.Object, NullLogger<HorariosFixosController>.Instance)
+        var tokenForjado = MockHelper.CriarJwtOptions("OutraChaveSecretaComMaisDeTrintaEDoisBytes_Atacante!")
+            .Token(new AuthData(1, TipoUsuario.Administrador));
+        var comTokenForjado = new UsuariosController(service)
         {
-            ControllerContext = MockHelper.CriarControllerContextAutenticado(usuarioId: 12, isAdmin: false)
+            ControllerContext = MockHelper.CriarControllerContext(jwtOptions: _jwtOptions, authorizationHeader: "Bearer " + tokenForjado)
+        };
+
+        Assert.Throws<NaoAutenticadoException>(() => semToken.Excluir(5));
+        Assert.Throws<NaoAutenticadoException>(() => comTokenForjado.Excluir(5));
+        service.DidNotReceiveWithAnyArgs().Excluir(default, default!, default);
+    }
+
+    [Fact]
+    public void HorariosFixosController_ListarEExcluir_DeveSempreUsarAuthDoJwt_PrevencaoIDOR()
+    {
+        var service = Substitute.For<IHorariosFixosService>();
+        service.ListarPorUsuario(Arg.Any<AuthData>()).Returns([]);
+
+        var controller = new HorariosFixosController(service)
+        {
+            ControllerContext = CriarContexto(new AuthData(12, TipoUsuario.Cliente))
         };
 
         controller.ListarPorUsuario();
         controller.Excluir(55);
 
-        service.Verify(s => s.ListarPorUsuario(12), Times.Once);
-        service.Verify(s => s.Excluir(55, 12, false), Times.Once);
+        service.Received(1).ListarPorUsuario(Arg.Is<AuthData>(a => a.IdUsuario == 12));
+        service.Received(1).Excluir(55, Arg.Is<AuthData>(a => a.IdUsuario == 12 && !a.EhAdministrador), MockHelper.IpTeste);
     }
 
     [Fact]
     public async Task UsuariosController_UploadFotoPerfil_DeveRetornarAvisoQuandoArquivoVazioOuAcimaDoLimite()
     {
-        var service = new Mock<IUsuariosService>();
-        var controller = new UsuariosController(service.Object, NullLogger<UsuariosController>.Instance)
+        var service = Substitute.For<IUsuariosService>();
+        var controller = new UsuariosController(service)
         {
-            ControllerContext = MockHelper.CriarControllerContextAutenticado(usuarioId: 7)
+            ControllerContext = CriarContexto(new AuthData(7, TipoUsuario.Cliente))
         };
+        var erroApi = CriarErroApi();
 
-        var resultNulo = await controller.UploadFotoPerfil(null);
-        var badReqNulo = Assert.IsType<BadRequestObjectResult>(resultNulo.Result);
-        var retornoNulo = Assert.IsType<RetornoApi<FotoPerfilResponseDTO>>(badReqNulo.Value);
-        Assert.Equal(TipoRetornoApi.Aviso, retornoNulo.Tipo);
+        var exNulo = await Assert.ThrowsAsync<RegraNegocioException>(() => controller.UploadFotoPerfil(null));
+        var resultadoNulo = erroApi.Tratar(exNulo, controller.HttpContext);
+        Assert.Equal(StatusCodes.Status400BadRequest, resultadoNulo.StatusCode);
+        Assert.Equal(RetornoApi.StatusAviso, Assert.IsType<RetornoApi>(resultadoNulo.Value).Status);
 
-        var fileGrande = new Mock<IFormFile>();
-        fileGrande.Setup(f => f.Length).Returns(3 * 1024 * 1024);
-        var resultGrande = await controller.UploadFotoPerfil(fileGrande.Object);
-        var badReqGrande = Assert.IsType<BadRequestObjectResult>(resultGrande.Result);
-        var retornoGrande = Assert.IsType<RetornoApi<FotoPerfilResponseDTO>>(badReqGrande.Value);
-        Assert.Equal(TipoRetornoApi.Aviso, retornoGrande.Tipo);
+        var fileGrande = Substitute.For<IFormFile>();
+        fileGrande.Length.Returns(3 * 1024 * 1024);
+        var exGrande = await Assert.ThrowsAsync<RegraNegocioException>(() => controller.UploadFotoPerfil(fileGrande));
+        var resultadoGrande = erroApi.Tratar(exGrande, controller.HttpContext);
+        Assert.Equal(StatusCodes.Status400BadRequest, resultadoGrande.StatusCode);
+        Assert.Equal(RetornoApi.StatusAviso, Assert.IsType<RetornoApi>(resultadoGrande.Value).Status);
+
+        service.DidNotReceiveWithAnyArgs().AtualizarFotoPerfil(default!, default!, default!, default);
     }
 }

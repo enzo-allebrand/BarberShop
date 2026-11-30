@@ -1,4 +1,4 @@
-namespace App.Domain.Interfaces.Repository;
+namespace App.Domain.Interfaces.Repositories;
 
 public interface IUnitOfWork
 {

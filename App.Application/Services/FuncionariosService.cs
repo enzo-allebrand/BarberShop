@@ -1,7 +1,9 @@
 using App.Domain.DTO;
+using App.Domain.DTO.Auth;
 using App.Domain.Entities;
+using App.Domain.Exceptions;
 using App.Domain.Interfaces.Application;
-using App.Domain.Interfaces.Repository;
+using App.Domain.Interfaces.Repositories;
 using Microsoft.EntityFrameworkCore;
 
 namespace App.Application.Services;
@@ -11,15 +13,18 @@ public class FuncionariosService : IFuncionariosService
     private readonly IRepositoryBase<Funcionarios> _funcionarioRepository;
     private readonly IUsuariosService _usuariosService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly ILogService _logService;
 
     public FuncionariosService(
         IRepositoryBase<Funcionarios> funcionarioRepository,
         IUsuariosService usuariosService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        ILogService logService)
     {
         _funcionarioRepository = funcionarioRepository;
         _usuariosService = usuariosService;
         _unitOfWork = unitOfWork;
+        _logService = logService;
     }
 
     public IEnumerable<FuncionarioResponseDTO> Listar()
@@ -51,34 +56,39 @@ public class FuncionariosService : IFuncionariosService
             })
             .ToList();
 
-    public void Cadastrar(CadastrarFuncionarioRequestDTO request)
+    public void Cadastrar(CadastrarFuncionarioRequestDTO request, AuthData auth, string? ip)
     {
-        _unitOfWork.ExecuteInTransaction(() =>
+        var funcionario = _unitOfWork.ExecuteInTransaction(() =>
         {
             var usuarioId = _usuariosService.CadastrarComoAdmin(request.Nome, request.NumeroTelefone, request.Senha);
 
-            var funcionario = new Funcionarios
+            var novoFuncionario = new Funcionarios
             {
                 UsuarioId = usuarioId,
                 Ativo = true,
                 DataCriacao = DateTime.Now
             };
 
-            _funcionarioRepository.Insert(funcionario);
+            _funcionarioRepository.Insert(novoFuncionario);
+            return novoFuncionario;
         });
+
+        _logService.InsereLog(auth, $"Cadastrou o funcionário {funcionario.Id} ({request.Nome?.Trim()}).", ip, usuarioAlvoId: funcionario.UsuarioId);
     }
 
-    public void AlterarStatus(int id, bool ativo, int usuarioSolicitanteId)
+    public void AlterarStatus(int id, bool ativo, AuthData auth, string? ip)
     {
         var funcionario = _funcionarioRepository.FindById(id)
-                          ?? throw new InvalidOperationException("Funcionário não encontrado.");
+                          ?? throw new RegraNegocioException("Funcionário não encontrado.");
 
-        if (!ativo && funcionario.UsuarioId == usuarioSolicitanteId)
+        if (!ativo && funcionario.UsuarioId == auth.IdUsuario)
         {
-            throw new InvalidOperationException("Você não pode desativar o próprio acesso.");
+            throw new RegraNegocioException("Você não pode desativar o próprio acesso.");
         }
 
         funcionario.Ativo = ativo;
         _funcionarioRepository.Update(funcionario);
+
+        _logService.InsereLog(auth, $"{(ativo ? "Ativou" : "Desativou")} o funcionário {funcionario.Id}.", ip, usuarioAlvoId: funcionario.UsuarioId);
     }
 }

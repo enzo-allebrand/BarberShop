@@ -1,4 +1,4 @@
-﻿namespace App.Domain.DTO;
+namespace App.Domain.DTO;
 
 public class UsuarioAutenticadoResponseDTO
 {
@@ -8,5 +8,4 @@ public class UsuarioAutenticadoResponseDTO
     public string NumeroTelefone { get; set; } = string.Empty;
     public bool IsAdmin { get; set; }
     public string? FotoPerfil { get; set; }
-    public string? Token { get; set; }
 }

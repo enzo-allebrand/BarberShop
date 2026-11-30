@@ -1,0 +1,139 @@
+@* Topbar + menu lateral. Visibilidade por sessão (Entrar/Sair, Perfil, Painel Admin) em core/functions.js -> atualizarEstadoAuthLayout. *@
+<header class="app-topbar">
+    <div class="container app-topbar__inner">
+        <div class="app-topbar__left">
+            <button class="topbar-icon-btn"
+                    id="btnOpenSidebar"
+                    type="button"
+                    data-bs-toggle="offcanvas"
+                    data-bs-target="#appSidebar"
+                    aria-controls="appSidebar"
+                    aria-label="Abrir menu de navegação">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="18" x2="21" y2="18"></line>
+                </svg>
+            </button>
+
+            <a class="topbar-brand" asp-area="" asp-page="/Index">
+                <img src="~/images/logo-barber-pole.svg" asp-append-version="true" alt="BarberShop" class="topbar-brand__icon"/>
+                <span class="topbar-brand__name">BarberShop</span>
+            </a>
+        </div>
+
+        <div class="app-topbar__right">
+            <button class="topbar-icon-btn"
+                    id="btnThemeToggle"
+                    type="button"
+                    aria-label="Alternar tema claro ou escuro"
+                    title="Alternar tema">
+                <svg class="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2"></path>
+                    <path d="M12 20v2"></path>
+                    <path d="m4.93 4.93 1.41 1.41"></path>
+                    <path d="m17.66 17.66 1.41 1.41"></path>
+                    <path d="M2 12h2"></path>
+                    <path d="M20 12h2"></path>
+                    <path d="m6.34 17.66-1.41 1.41"></path>
+                    <path d="m19.07 4.93-1.41 1.41"></path>
+                </svg>
+                <svg class="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+                </svg>
+            </button>
+
+            <a class="btn btn-primary btn-sm topbar-cta" asp-area="" asp-page="/Agendar">Agendar</a>
+        </div>
+    </div>
+</header>
+
+<aside class="offcanvas offcanvas-start app-sidebar" tabindex="-1" id="appSidebar" aria-labelledby="appSidebarLabel">
+    <div class="offcanvas-header app-sidebar__header">
+        <a class="topbar-brand" asp-area="" asp-page="/Index">
+            <img src="~/images/logo-barber-pole.svg" asp-append-version="true" alt="BarberShop" class="topbar-brand__icon"/>
+            <span class="topbar-brand__name" id="appSidebarLabel">BarberShop</span>
+        </a>
+        <button type="button" class="topbar-icon-btn" data-bs-dismiss="offcanvas" aria-label="Fechar menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+        </button>
+    </div>
+
+    <div class="offcanvas-body app-sidebar__body">
+        <div id="sidebarUserCard" class="sidebar-user-card d-none">
+            <div id="sidebarUserAvatar" class="sidebar-user-card__avatar"></div>
+            <div class="sidebar-user-card__info">
+                <strong id="sidebarUserName" class="sidebar-user-card__name"></strong>
+                <span id="sidebarUserRole" class="sidebar-user-card__role"></span>
+            </div>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Menu principal">
+            <a class="sidebar-nav__link" data-nav-path="/" asp-area="" asp-page="/Index">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                </svg>
+                <span>Início</span>
+            </a>
+
+            <a class="sidebar-nav__link" data-nav-path="/agendar" asp-area="" asp-page="/Agendar">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <span>Agendar horário</span>
+            </a>
+
+            <a class="sidebar-nav__link d-none" id="navPerfilItem" data-nav-path="/perfil" asp-area="" asp-page="/Perfil">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span>Meu Perfil</span>
+            </a>
+
+            <a class="sidebar-nav__link d-none" id="navPainelAdminItem" data-nav-path="/admin" asp-area="" asp-page="/Admin/Index">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="7" height="9" x="3" y="3" rx="1"></rect>
+                    <rect width="7" height="5" x="14" y="3" rx="1"></rect>
+                    <rect width="7" height="9" x="14" y="12" rx="1"></rect>
+                    <rect width="7" height="5" x="3" y="16" rx="1"></rect>
+                </svg>
+                <span>Painel Admin</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <button type="button" class="sidebar-theme-row" id="btnThemeToggleSidebar">
+                <span class="sidebar-theme-row__label">
+                    <svg class="theme-icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4"></circle>
+                        <path d="M12 2v2"></path>
+                        <path d="M12 20v2"></path>
+                        <path d="m4.93 4.93 1.41 1.41"></path>
+                        <path d="m17.66 17.66 1.41 1.41"></path>
+                        <path d="M2 12h2"></path>
+                        <path d="M20 12h2"></path>
+                        <path d="m6.34 17.66-1.41 1.41"></path>
+                        <path d="m19.07 4.93-1.41 1.41"></path>
+                    </svg>
+                    <svg class="theme-icon-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+                    </svg>
+                    <span id="sidebarThemeText">Modo claro</span>
+                </span>
+                <span class="sidebar-theme-row__pill" id="sidebarThemeBadge">Escuro</span>
+            </button>
+
+            <a class="btn btn-outline-theme w-100" id="btnEntrar" asp-area="" asp-page="/Entrar">Entrar / Criar conta</a>
+            <button class="btn btn-outline-danger w-100 d-none" id="btnSair" type="button">Sair da conta</button>
+        </div>
+    </div>
+</aside>

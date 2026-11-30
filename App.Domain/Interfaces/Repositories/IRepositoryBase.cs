@@ -1,6 +1,6 @@
 ﻿using System.Linq.Expressions;
 
-namespace App.Domain.Interfaces.Repository;
+namespace App.Domain.Interfaces.Repositories;
 
 public interface IRepositoryBase<TEntity>
 {

@@ -130,7 +130,7 @@ async function autenticarAdmin() {
 
     try {
         $btn.prop('disabled', true).text('Validando...');
-        const usuario = await Usuarios_LogarAdmin(payload);
+        const usuario = await Login_LogarAdmin(payload);
         salvarSessaoUsuario(usuario);
         window.dispatchEvent(new Event('auth-changed'));
 
@@ -670,7 +670,7 @@ async function abrirAprovacaoSolicitacao(id, $botao) {
 
     try {
         const resposta = await Agendamentos_AprovarSolicitacao(id);
-        const linkWhatsapp = resposta?.dados?.url || resposta?.url || (typeof resposta === 'string' ? resposta : null);
+        const linkWhatsapp = resposta?.data?.url || resposta?.url || (typeof resposta === 'string' ? resposta : null);
 
         await Promise.all([carregarPainel(true), carregarHorariosManual()]);
 

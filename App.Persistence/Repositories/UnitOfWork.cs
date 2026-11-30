@@ -1,9 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
-using App.Domain.Interfaces.Repository;
+using App.Domain.Interfaces.Repositories;
 using Microsoft.EntityFrameworkCore;
 
-namespace App.Persistence;
+namespace App.Persistence.Repositories;
 
 public class UnitOfWork : IUnitOfWork
 {

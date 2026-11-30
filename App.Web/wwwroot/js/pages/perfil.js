@@ -324,7 +324,7 @@ async function enviarFotoRecortada() {
         formData.append('file', blob, 'perfil.jpg');
 
         const response = await Usuarios_UploadFotoPerfil(formData);
-        const novaFoto = response?.dados?.url || response?.url;
+        const novaFoto = response?.data?.url || response?.url;
 
         usuarioAtual.fotoPerfil = novaFoto;
         salvarSessaoUsuario(usuarioAtual);

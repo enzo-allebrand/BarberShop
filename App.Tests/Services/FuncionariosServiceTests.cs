@@ -1,20 +1,25 @@
 using App.Application.Services;
 using App.Domain.DTO;
+using App.Domain.DTO.Auth;
 using App.Domain.Entities;
+using App.Domain.Enums;
+using App.Domain.Exceptions;
 using App.Domain.Interfaces.Application;
-using App.Domain.Interfaces.Repository;
+using App.Domain.Interfaces.Repositories;
 using App.Tests.Helpers;
-using Moq;
+using NSubstitute;
 using Xunit;
 
 namespace App.Tests.Services;
 
 public class FuncionariosServiceTests
 {
-    private readonly Mock<IRepositoryBase<Funcionarios>> _funcionarioRepo = new();
-    private readonly Mock<IUsuariosService> _usuariosService = new();
-    private readonly Mock<IUnitOfWork> _unitOfWork;
+    private readonly IRepositoryBase<Funcionarios> _funcionarioRepo = Substitute.For<IRepositoryBase<Funcionarios>>();
+    private readonly IUsuariosService _usuariosService = Substitute.For<IUsuariosService>();
+    private readonly ILogService _logService = Substitute.For<ILogService>();
+    private readonly IUnitOfWork _unitOfWork;
     private readonly List<Funcionarios> _funcionarios = [];
+    private readonly AuthData _admin = new(99, TipoUsuario.Administrador);
     private readonly FuncionariosService _service;
 
     public FuncionariosServiceTests()
@@ -22,7 +27,7 @@ public class FuncionariosServiceTests
         _unitOfWork = MockHelper.CriarUnitOfWorkMock();
         MockHelper.ConfigurarQuery(_funcionarioRepo, _funcionarios);
 
-        _service = new FuncionariosService(_funcionarioRepo.Object, _usuariosService.Object, _unitOfWork.Object);
+        _service = new FuncionariosService(_funcionarioRepo, _usuariosService, _unitOfWork, _logService);
     }
 
     [Fact]
@@ -44,45 +49,72 @@ public class FuncionariosServiceTests
     [Fact]
     public void Cadastrar_DeveCriarUsuarioAdminEFuncionarioAtomicamentoEmTransacao()
     {
-        _usuariosService.Setup(u => u.CadastrarComoAdmin("Diego", "55999990000", "senha123")).Returns(42);
+        _usuariosService.CadastrarComoAdmin("Diego", "55999990000", "senha123").Returns(42);
         Funcionarios? inserido = null;
-        _funcionarioRepo.Setup(r => r.Insert(It.IsAny<Funcionarios>())).Callback<Funcionarios>(f => inserido = f);
+        _funcionarioRepo.When(r => r.Insert(Arg.Any<Funcionarios>())).Do(c => inserido = c.Arg<Funcionarios>());
 
         _service.Cadastrar(new CadastrarFuncionarioRequestDTO
         {
             Nome = "Diego",
             NumeroTelefone = "55999990000",
             Senha = "senha123"
-        });
+        }, _admin, MockHelper.IpTeste);
 
-        _unitOfWork.Verify(u => u.ExecuteInTransaction(It.IsAny<Action>()), Times.Once);
+        _unitOfWork.Received(1).ExecuteInTransaction(Arg.Any<Func<Funcionarios>>());
         Assert.NotNull(inserido);
         Assert.Equal(42, inserido!.UsuarioId);
         Assert.True(inserido.Ativo);
+
+        // Auditoria só depois da transação concluída, com o usuário criado como alvo
+        Received.InOrder(() =>
+        {
+            _funcionarioRepo.Insert(Arg.Any<Funcionarios>());
+            _logService.InsereLog(Arg.Is(_admin), Arg.Is<string>(s => s.Contains("Diego")), Arg.Is<string?>(MockHelper.IpTeste),
+                Arg.Is<int?>(42), Arg.Any<string?>(), Arg.Any<string?>());
+        });
+    }
+
+    [Fact]
+    public void Cadastrar_FalhaNoCadastroDoUsuarioNaoDeveGravarAuditoria()
+    {
+        _usuariosService.CadastrarComoAdmin(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+            .Returns(_ => throw new RegraNegocioException("Já existe um cadastro para esse telefone."));
+
+        Assert.Throws<RegraNegocioException>(() => _service.Cadastrar(new CadastrarFuncionarioRequestDTO
+        {
+            Nome = "Diego",
+            NumeroTelefone = "55999990000",
+            Senha = "senha123"
+        }, _admin, MockHelper.IpTeste));
+
+        _funcionarioRepo.DidNotReceive().Insert(Arg.Any<Funcionarios>());
+        _logService.DidNotReceiveWithAnyArgs().InsereLog(default, default!, default);
     }
 
     [Fact]
     public void AlterarStatus_DeveImpedirAutoDesativacaoDoProprioAdmin()
     {
         var proprio = new Funcionarios { Id = 5, UsuarioId = 99, Ativo = true };
-        _funcionarioRepo.Setup(r => r.FindById(5)).Returns(proprio);
+        _funcionarioRepo.FindById(5).Returns(proprio);
 
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            _service.AlterarStatus(id: 5, ativo: false, usuarioSolicitanteId: 99));
+        var ex = Assert.Throws<RegraNegocioException>(() =>
+            _service.AlterarStatus(id: 5, ativo: false, _admin, MockHelper.IpTeste));
 
         Assert.Contains("próprio acesso", ex.Message, StringComparison.OrdinalIgnoreCase);
-        _funcionarioRepo.Verify(r => r.Update(It.IsAny<Funcionarios>()), Times.Never);
+        _funcionarioRepo.DidNotReceive().Update(Arg.Any<Funcionarios>());
+        _logService.DidNotReceiveWithAnyArgs().InsereLog(default, default!, default);
     }
 
     [Fact]
     public void AlterarStatus_DevePermitirDesativarOutroFuncionario()
     {
         var outro = new Funcionarios { Id = 6, UsuarioId = 100, Ativo = true };
-        _funcionarioRepo.Setup(r => r.FindById(6)).Returns(outro);
+        _funcionarioRepo.FindById(6).Returns(outro);
 
-        _service.AlterarStatus(id: 6, ativo: false, usuarioSolicitanteId: 99);
+        _service.AlterarStatus(id: 6, ativo: false, _admin, MockHelper.IpTeste);
 
         Assert.False(outro.Ativo);
-        _funcionarioRepo.Verify(r => r.Update(outro), Times.Once);
+        _funcionarioRepo.Received(1).Update(outro);
+        _logService.Received(1).InsereLog(_admin, "Desativou o funcionário 6.", MockHelper.IpTeste, 100);
     }
 }

@@ -1,64 +1,33 @@
-﻿using App.Domain.DTO;
+﻿using App.Api.Erros;
+using App.Domain.DTO;
+using App.Domain.Enums;
 using App.Domain.Interfaces.Application;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace App.Api.Controllers;
 
-[ApiController]
-[Route("Parametros")]
-public class ParametrosController : ControllerBase
+[Route("[controller]")]
+public class ParametrosController : BarberShopControllerBase
 {
-    private readonly IParametrosService _parametrosService;
-    private readonly ILogger<ParametrosController> _logger;
+    private readonly IParametrosService _service;
 
-    public ParametrosController(IParametrosService parametrosService, ILogger<ParametrosController> logger)
+    public ParametrosController(IParametrosService service)
     {
-        _parametrosService = parametrosService;
-        _logger = logger;
+        _service = service;
     }
 
-    [AllowAnonymous]
     [HttpGet("Obter")]
-    public ActionResult<RetornoApi<ParametrosResponseDTO>> Obter()
-    {
-        try
-        {
-            var parametros = _parametrosService.Obter();
-            return Ok(RetornoApi<ParametrosResponseDTO>.Sucesso(parametros));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao obter parâmetros.");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi<ParametrosResponseDTO>.Erro("Não foi possível carregar os parâmetros."));
-        }
-    }
+    [AllowAnonymous]
+    public ActionResult<RetornoApi> Obter()
+        => Ok(RetornoApi.Sucesso(_service.Obter()));
 
-    [Authorize(Roles = "Admin")]
     [HttpPost("Salvar")]
+    [Authorize(Policy = nameof(TipoUsuario.Administrador))]
+    [MensagemConflito("Conflito ao sincronizar datas de folga/feriado. Atualize e tente novamente.")]
     public ActionResult<RetornoApi> Salvar([FromBody] SalvarParametrosRequestDTO requestDto)
     {
-        try
-        {
-            _parametrosService.Salvar(requestDto);
-            return Ok(RetornoApi.Sucesso("Parâmetros atualizados com sucesso."));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return BadRequest(RetornoApi.Aviso(ex.Message));
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            return Conflict(RetornoApi.Aviso("Conflito ao sincronizar datas de folga/feriado. Atualize e tente novamente."));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao salvar parâmetros.");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                RetornoApi.Erro("Não foi possível salvar os parâmetros."));
-        }
+        _service.Salvar(requestDto, ObterAuth(), ObterIp());
+        return Ok(RetornoApi.Sucesso(message: "Parâmetros atualizados com sucesso."));
     }
 }

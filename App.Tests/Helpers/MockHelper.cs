@@ -1,49 +1,95 @@
 using System.Linq.Expressions;
-using System.Security.Claims;
-using App.Domain.Interfaces.Repository;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using App.Api.Auth;
+using App.Application.Services;
+using App.Domain.DTO.Auth;
+using App.Domain.Entities;
+using App.Domain.Interfaces.Repositories;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Moq;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using NSubstitute;
 
 namespace App.Tests.Helpers;
 
 public static class MockHelper
 {
-    public static Mock<IUnitOfWork> CriarUnitOfWorkMock()
+    public const string ChaveJwtTeste = "ChaveSecretaDeTesteComMaisDeTrintaEDoisBytes_2026!";
+    public const string IpTeste = "10.0.0.1";
+
+    // IUnitOfWork que executa de verdade os delegates passados para ExecuteInTransaction.
+    // Com NSubstitute o overload genérico precisa ser configurado para cada T usado pelos services.
+    public static IUnitOfWork CriarUnitOfWorkMock()
     {
-        var uow = new Mock<IUnitOfWork>();
+        var uow = Substitute.For<IUnitOfWork>();
 
-        uow.Setup(x => x.ExecuteInTransaction(It.IsAny<Action>()))
-            .Callback<Action>(action => action());
+        uow.When(x => x.ExecuteInTransaction(Arg.Any<Action>()))
+            .Do(c => c.Arg<Action>()());
 
-        uow.Setup(x => x.ExecuteInTransaction(It.IsAny<Func<It.IsAnyType>>()))
-            .Returns((InvocationAction _) => null!);
+        ConfigurarTransacao<Agendamentos>(uow);
+        ConfigurarTransacao<Funcionarios>(uow);
+
+        // Enum privado do AgendamentosService usado na rotina de horários fixos.
+        var resultadoFixo = typeof(AgendamentosService).GetNestedType("ResultadoAgendamentoFixo", BindingFlags.NonPublic);
+        if (resultadoFixo is not null)
+        {
+            ConfigurarTransacao(uow, resultadoFixo);
+        }
 
         return uow;
     }
 
-    public static void ConfigurarQuery<T>(Mock<IRepositoryBase<T>> repo, List<T> dados) where T : class
-    {
-        repo.Setup(r => r.Query(It.IsAny<Expression<Func<T, bool>>>()))
-            .Returns((Expression<Func<T, bool>> predicate) => dados.AsQueryable().Where(predicate));
-    }
+    public static void ConfigurarTransacao<T>(IUnitOfWork uow)
+        => uow.ExecuteInTransaction(Arg.Any<Func<T>>()).Returns(c => c.Arg<Func<T>>()());
 
-    public static ControllerContext CriarControllerContextAutenticado(int usuarioId, string nome = "UsuarioTeste", bool isAdmin = false)
-    {
-        var claims = new List<Claim>
+    public static void ConfigurarTransacao(IUnitOfWork uow, Type tipo)
+        => typeof(MockHelper)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(m => m.Name == nameof(ConfigurarTransacao) && m.IsGenericMethodDefinition)
+            .MakeGenericMethod(tipo)
+            .Invoke(null, [uow]);
+
+    public static void ConfigurarQuery<T>(IRepositoryBase<T> repo, List<T> dados) where T : class
+        => repo.Query(Arg.Any<Expression<Func<T, bool>>>())
+            .Returns(c => dados.AsQueryable().Where(c.Arg<Expression<Func<T, bool>>>()));
+
+    public static JwtIssuerOptions CriarJwtOptions(string chave = ChaveJwtTeste)
+        => new()
         {
-            new(ClaimTypes.NameIdentifier, usuarioId.ToString()),
-            new(ClaimTypes.Name, nome),
-            new(ClaimTypes.Role, isAdmin ? "Admin" : "Cliente")
+            Issuer = "BarberShop.Api",
+            Audience = "BarberShop.Web",
+            ValidFor = TimeSpan.FromHours(1),
+            SigningCredentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(chave)),
+                SecurityAlgorithms.HmacSha256)
         };
 
-        var identity = new ClaimsIdentity(claims, "Bearer");
-        var principal = new ClaimsPrincipal(identity);
+    // HttpContext com IOptions<JwtIssuerOptions> registrado (lido pelo BarberShopControllerBase.ObterAuth)
+    // e, se informado, o header Authorization com um JWT válido para o AuthData.
+    public static ControllerContext CriarControllerContext(AuthData? auth = null, JwtIssuerOptions? jwtOptions = null, string? authorizationHeader = null)
+    {
+        jwtOptions ??= CriarJwtOptions();
 
-        return new ControllerContext
+        var services = new ServiceCollection();
+        services.AddSingleton<IOptions<JwtIssuerOptions>>(Options.Create(jwtOptions));
+
+        var httpContext = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+        httpContext.Connection.RemoteIpAddress = IPAddress.Parse(IpTeste);
+
+        if (authorizationHeader is not null)
         {
-            HttpContext = new DefaultHttpContext { User = principal }
-        };
+            httpContext.Request.Headers.Authorization = authorizationHeader;
+        }
+        else if (auth is not null)
+        {
+            httpContext.Request.Headers.Authorization = "Bearer " + jwtOptions.Token(auth);
+        }
+
+        return new ControllerContext { HttpContext = httpContext };
     }
 
     public static byte[] CriarBytesJpegValidos()
