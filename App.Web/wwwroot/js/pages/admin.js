@@ -447,9 +447,12 @@ async function carregarFuncionariosParaManual() {
 /* ===== Dashboard 7 dias ===== */
 function obterOpcoesTemaGrafico() {
     const modo = getTemaAtual();
-    const corTexto = modo === 'light' ? '#5d5d68' : '#a3a3b2';
-    const corGrade = modo === 'light' ? '#e5e2da' : '#282832';
-    const corBarra = modo === 'light' ? '#18181c' : '#d4a359';
+    // Cores vêm dos tokens de site.css (identidade visual), lidas a cada troca de tema
+    const estilo = getComputedStyle(document.documentElement);
+    const token = (nome, padrao) => estilo.getPropertyValue(nome).trim() || padrao;
+    const corTexto = token('--muted', '#8b98a8');
+    const corGrade = token('--border', '#26303d');
+    const corBarra = token('--accent', '#2563eb');
 
     return {
         theme: { mode: modo },
