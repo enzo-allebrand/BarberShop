@@ -50,6 +50,7 @@
                 <fieldset class="h-100 form-step">
                     <legend>4. Dia pretendido</legend>
                     <input type="text" id="dataAgendamentoExibicao" class="form-control mb-3 text-center fw-medium" readonly aria-label="Data selecionada" />
+                    <p id="avisoAgenda" class="aviso-agenda d-none" role="status"></p>
                     <div id="calendarioAgendamento" class="calendar-inline"></div>
                     <input type="hidden" id="dataAgendamento" name="dataAgendamento" required />
                 </fieldset>
@@ -71,10 +72,37 @@
 
         <input type="hidden" id="horarioSelecionado" name="horarioSelecionado" required />
 
-        <div class="d-grid d-sm-flex justify-content-sm-end">
-            <button type="submit" id="btnConfirmarAgendamento" class="btn btn-primary btn-lg px-4">Enviar solicitação</button>
-        </div>
+        <aside class="resumo-agendamento" aria-labelledby="tituloResumo">
+            <div class="resumo-agendamento__cabecalho">
+                <h2 id="tituloResumo" class="resumo-agendamento__titulo">Resumo da solicitação</h2>
+                <span class="resumo-agendamento__progresso" id="resumoProgresso" aria-live="polite"></span>
+            </div>
+            <dl class="resumo-lista" id="resumoLista"></dl>
+            <div class="d-grid d-sm-flex justify-content-sm-end mt-3">
+                <button type="submit" id="btnConfirmarAgendamento" class="btn btn-primary btn-lg px-4">Revisar e enviar</button>
+            </div>
+        </aside>
     </form>
+
+    <section id="agendamentoSucesso" class="agendamento-sucesso glass-card" tabindex="-1" aria-labelledby="tituloSucesso" hidden>
+        <div class="agendamento-sucesso__icone" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+        </div>
+        <h2 id="tituloSucesso">Solicitação enviada!</h2>
+        <p class="agendamento-sucesso__protocolo">Protocolo <strong id="sucessoProtocolo"></strong></p>
+        <span class="status-badge status-badge--pendente">Aguardando confirmação da barbearia</span>
+        <p class="agendamento-sucesso__texto">
+            O horário fica reservado para você enquanto a barbearia confere a agenda.
+            A confirmação chega pelo WhatsApp <strong id="sucessoTelefone"></strong>.
+        </p>
+        <dl class="resumo-lista resumo-lista--sucesso" id="sucessoResumo"></dl>
+        <div class="agendamento-sucesso__acoes">
+            <button type="button" id="btnNovoAgendamento" class="btn btn-primary">Fazer outro agendamento</button>
+            <a href="/" class="btn btn-outline-theme">Voltar ao início</a>
+        </div>
+    </section>
 </section>
 
 @section Scripts

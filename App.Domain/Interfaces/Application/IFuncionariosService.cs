@@ -9,4 +9,6 @@ public interface IFuncionariosService
     IEnumerable<FuncionarioPublicoResponseDTO> ListarAtivos();
     void Cadastrar(CadastrarFuncionarioRequestDTO request, AuthData auth, string? ip);
     void AlterarStatus(int id, bool ativo, AuthData auth, string? ip);
+    void ConfigurarAgenda(ConfigurarAgendaRequestDTO request, AuthData auth, string? ip);
+    SituacaoAgendaDTO SimularAgenda(ConfigurarAgendaRequestDTO request);
 }

@@ -1,6 +1,8 @@
-﻿function SetCookie(name, value) {
+﻿// maxAgeSegundos opcional: sem ele o cookie some ao fechar o navegador.
+function SetCookie(name, value, maxAgeSegundos) {
     const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = `${name}=${encodeURIComponent(value || '')}; path=/; SameSite=Lax${secure}`;
+    const maxAge = Number.isFinite(maxAgeSegundos) ? `; max-age=${Math.max(0, Math.floor(maxAgeSegundos))}` : '';
+    document.cookie = `${name}=${encodeURIComponent(value || '')}; path=/; SameSite=Lax${maxAge}${secure}`;
 }
 
 function GetCookie(name) {

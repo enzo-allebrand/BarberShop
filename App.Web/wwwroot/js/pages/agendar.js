@@ -11,6 +11,7 @@ let horariosAbortController = null;
 $(document).ready(async function () {
     applyPhoneMask('#numeroTelefoneCliente');
     preencherDadosUsuarioSeLogado();
+    atualizarResumo();
 
     await carregarParametrosAgendamento();
     inicializarCalendario();
@@ -42,6 +43,9 @@ function configurarEventos() {
         event.preventDefault();
         await confirmarAgendamento();
     });
+
+    $('#nomeCliente, #numeroTelefoneCliente').on('input', atualizarResumo);
+    $('#btnNovoAgendamento').on('click', novoAgendamento);
 }
 
 function montarRegrasBloqueioCalendario() {
@@ -131,6 +135,7 @@ async function carregarServicos() {
             servicoSelecionadoId = Number($(this).val());
             $('#servicosContainer .servico-card').removeClass('active');
             $(this).closest('.servico-card').addClass('active');
+            atualizarResumo();
             await atualizarHorarios();
         });
     } catch (erro) {
@@ -167,6 +172,8 @@ async function carregarFuncionarios() {
             funcionarioSelecionadoId = Number($(this).val());
             $('#funcionariosContainer .servico-card').removeClass('active');
             $(this).closest('.servico-card').addClass('active');
+            aplicarAgendaDoProfissional();
+            atualizarResumo();
             await atualizarHorarios();
         });
     } catch (erro) {
@@ -181,6 +188,7 @@ async function atualizarHorarios() {
 
     horarioSelecionado = null;
     $('#horarioSelecionado').val('');
+    atualizarResumo();
 
     if (!servicoSelecionadoId || !funcionarioSelecionadoId || !dataSelecionada) {
         container.html('<p class="text-muted mb-0">Selecione serviço, profissional e data para exibir horários.</p>');
@@ -233,12 +241,76 @@ async function atualizarHorarios() {
             $(this).addClass('active');
             horarioSelecionado = $(this).data('horario');
             $('#horarioSelecionado').val(horarioSelecionado);
+            atualizarResumo();
         });
     } catch (erro) {
         if (erro && erro.statusText === 'abort') return;
         console.error(erro);
         container.html('<p class="text-danger mb-0">Erro ao consultar horários.</p>');
     }
+}
+
+/* ===== Agenda aberta do profissional ===== */
+
+// Calendário só até o último dia liberado do profissional escolhido, com o aviso de quando abre a próxima leva.
+function aplicarAgendaDoProfissional() {
+    const funcionario = funcionarios.find(x => Number(x.id) === Number(funcionarioSelecionadoId));
+    const agenda = funcionario?.agenda;
+    const aviso = textoSituacaoAgenda(agenda, funcionario?.nome);
+    const limite = agenda?.abertaAte ? String(agenda.abertaAte).slice(0, 10) : null;
+
+    $('#avisoAgenda').text(aviso).toggleClass('d-none', !aviso);
+    calendarioInstancia?.set('maxDate', limite);
+
+    // Data escolhida antes ficou fora da agenda deste profissional: volta para hoje.
+    const dataAtual = $('#dataAgendamento').val();
+    if (limite && dataAtual && dataAtual > limite) {
+        preencherDataPadrao();
+    }
+}
+
+/* ===== Resumo, confirmação e tela de sucesso ===== */
+
+// "2026-12-26" -> "sexta-feira, 26 de dezembro"
+function formatarDataPorExtenso(iso) {
+    if (!iso) return '';
+    const data = new Date(`${String(iso).slice(0, 10)}T00:00:00`);
+    return Number.isNaN(data.getTime())
+        ? formatDateBr(iso)
+        : data.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+}
+
+// Itens do resumo a partir do que está escolhido na tela (null = ainda não escolhido).
+function itensResumoAtual() {
+    const servico = servicos.find(x => Number(x.id) === Number(servicoSelecionadoId));
+    const funcionario = funcionarios.find(x => Number(x.id) === Number(funcionarioSelecionadoId));
+    const data = $('#dataAgendamento').val();
+    const telefone = $('#numeroTelefoneCliente').val().trim();
+
+    return [
+        { rotulo: 'Serviço', valor: servico ? `${servico.nome} · ${formatDurationMinutes(servico.duracao)} min` : null },
+        { rotulo: 'Profissional', valor: funcionario ? funcionario.nome : null },
+        { rotulo: 'Dia', valor: data ? formatarDataPorExtenso(data) : null },
+        { rotulo: 'Horário', valor: horarioSelecionado || null },
+        { rotulo: 'Valor', valor: servico ? formatCurrencyBr(servico.valor) : null, destaque: true },
+        { rotulo: 'Nome', valor: $('#nomeCliente').val().trim() || null },
+        { rotulo: 'WhatsApp', valor: telefone ? (formatPhoneBr(telefone) || telefone) : null }
+    ];
+}
+
+function htmlResumo(itens) {
+    return itens.map(item => `
+        <div class="resumo-lista__item${item.destaque ? ' resumo-lista__item--destaque' : ''}">
+            <dt>${escapeHtml(item.rotulo)}</dt>
+            <dd class="${item.valor ? '' : 'text-muted'}">${escapeHtml(item.valor || 'A escolher')}</dd>
+        </div>`).join('');
+}
+
+function atualizarResumo() {
+    const itens = itensResumoAtual();
+    const preenchidos = itens.filter(x => x.valor).length;
+    $('#resumoLista').html(htmlResumo(itens));
+    $('#resumoProgresso').text(preenchidos === itens.length ? 'Tudo pronto' : `${preenchidos} de ${itens.length}`);
 }
 
 async function confirmarAgendamento() {
@@ -259,29 +331,92 @@ async function confirmarAgendamento() {
         observacao: $('#observacao').val().trim() || null
     };
 
-    if (!payload.nomeCliente || !payload.numeroTelefoneCliente || !payload.servicoId || !payload.funcionarioId || !payload.dataAgendamento || !payload.horarioAgendamento) {
-        await alertaAviso('Preencha seus dados e selecione serviço, profissional, data e horário.');
+    const faltando = itensResumoAtual().filter(x => !x.valor).map(x => x.rotulo.toLowerCase());
+    if (faltando.length > 0) {
+        await alertaAviso(`Falta escolher: ${faltando.join(', ')}.`);
+        return;
+    }
+
+    // Revisão antes de enviar: o cliente confere tudo numa tela só.
+    if (!await confirmarResumo(payload.observacao)) {
         return;
     }
 
     try {
         $btnConfirmar.prop('disabled', true).text('Enviando...');
         const resposta = await Agendamentos_Incluir(payload);
-
-        $('#agendamentoForm')[0].reset();
-        $('#horariosContainer').html('<p class="text-muted mb-0">Selecione serviço, profissional e data para exibir horários.</p>');
-        $('.servico-card').removeClass('active');
-        servicoSelecionadoId = null;
-        funcionarioSelecionadoId = null;
-        horarioSelecionado = null;
-        preencherDataPadrao();
-        preencherDadosUsuarioSeLogado();
-
-        await alertaRetorno(resposta, 'Solicitação enviada com sucesso! Aguarde a aprovação da barbearia.');
+        mostrarSucesso(extrairDadosRetorno(resposta), payload);
     } catch (erro) {
         await alertaRetornoErro(erro, 'Não foi possível enviar sua solicitação. Tente novamente.');
         await atualizarHorarios();
     } finally {
-        $btnConfirmar.prop('disabled', false).text('Enviar solicitação');
+        $btnConfirmar.prop('disabled', false).text('Revisar e enviar');
     }
+}
+
+async function confirmarResumo(observacao) {
+    const itens = itensResumoAtual();
+    if (observacao) {
+        itens.push({ rotulo: 'Observação', valor: observacao });
+    }
+
+    if (!window.Swal) {
+        return window.confirm('Confirma o envio da solicitação de agendamento?');
+    }
+
+    const resultado = await Swal.fire({
+        title: 'Confira sua solicitação',
+        html: `<dl class="resumo-lista resumo-lista--confirmacao">${htmlResumo(itens)}</dl>
+               <p class="resumo-confirmacao__aviso">A barbearia confirma o horário pelo WhatsApp informado.</p>`,
+        showCancelButton: true,
+        confirmButtonText: 'Confirmar e enviar',
+        cancelButtonText: 'Voltar e editar',
+        reverseButtons: true,
+        focusConfirm: true,
+        customClass: { popup: 'barber-swal' }
+    });
+
+    return Boolean(resultado.isConfirmed);
+}
+
+// Tela de sucesso com o que o servidor gravou (fonte da verdade), não com o que estava no formulário.
+function mostrarSucesso(resumo, payload) {
+    const telefone = resumo?.telefoneCliente || payload.numeroTelefoneCliente;
+    const itens = [
+        { rotulo: 'Serviço', valor: `${resumo.servico} · ${formatDurationMinutes(resumo.duracao)} min` },
+        { rotulo: 'Profissional', valor: resumo.profissional || '-' },
+        { rotulo: 'Dia', valor: formatarDataPorExtenso(resumo.dataAgendamento) },
+        { rotulo: 'Horário', valor: formatTimeValue(resumo.horarioAgendamento) },
+        { rotulo: 'Valor', valor: formatCurrencyBr(resumo.valor), destaque: true },
+        { rotulo: 'Nome', valor: resumo.nomeCliente }
+    ];
+    if (resumo.observacao) {
+        itens.push({ rotulo: 'Observação', valor: resumo.observacao });
+    }
+
+    $('#sucessoProtocolo').text(`#${resumo.id}`);
+    $('#sucessoTelefone').text(formatPhoneBr(telefone) || telefone);
+    $('#sucessoResumo').html(htmlResumo(itens));
+
+    $('#agendamentoForm').attr('hidden', true);
+    $('#agendamentoSucesso').removeAttr('hidden');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    $('#agendamentoSucesso').trigger('focus');
+}
+
+function novoAgendamento() {
+    $('#agendamentoForm')[0].reset();
+    $('#horariosContainer').html('<p class="text-muted mb-0">Selecione serviço, profissional e data para exibir horários.</p>');
+    $('.servico-card').removeClass('active');
+    servicoSelecionadoId = null;
+    funcionarioSelecionadoId = null;
+    horarioSelecionado = null;
+    preencherDataPadrao();
+    aplicarAgendaDoProfissional();
+    preencherDadosUsuarioSeLogado();
+    atualizarResumo();
+
+    $('#agendamentoSucesso').attr('hidden', true);
+    $('#agendamentoForm').removeAttr('hidden');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 }

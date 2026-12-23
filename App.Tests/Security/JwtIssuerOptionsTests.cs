@@ -34,6 +34,57 @@ public class JwtIssuerOptionsTests
     }
 
     [Fact]
+    public void Token_RenovadoMantemOTetoDaSessaoFixadoNoLogin()
+    {
+        var login = _options.Token(new AuthData(5, TipoUsuario.Administrador));
+        var auth = _options.GetAuthData(login);
+
+        Assert.NotNull(auth.SessaoExpiraEm);
+        Assert.InRange(auth.SessaoExpiraEm!.Value, DateTime.UtcNow.AddHours(11.9), DateTime.UtcNow.AddHours(12));
+
+        var renovado = _options.GetAuthData(_options.Token(auth));
+        Assert.Equal(auth.SessaoExpiraEm, renovado.SessaoExpiraEm);
+    }
+
+    [Fact]
+    public void Token_PertoDoTetoExpiraNoTetoEDepoisDeleNaoRenova()
+    {
+        var teto = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds()).UtcDateTime;
+        var auth = new AuthData(5, TipoUsuario.Administrador) { SessaoExpiraEm = teto };
+
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(_options.Token(auth));
+        Assert.Equal(teto, jwt.ValidTo);
+
+        auth.SessaoExpiraEm = DateTime.UtcNow.AddSeconds(-1);
+        Assert.Throws<NaoAutenticadoException>(() => _options.Token(auth));
+    }
+
+    [Fact]
+    public async Task RenovarTokenFilter_ColocaTokenNovoSoEmRespostaAutenticadaDeSucesso()
+    {
+        var principal = new JwtSecurityTokenHandler { MapInboundClaims = false }
+            .ValidateToken(_options.Token(new AuthData(5, TipoUsuario.Administrador)), _options.ParametrosValidacao(), out _);
+        var filtro = new RenovarTokenFilter(Microsoft.Extensions.Options.Options.Create(_options));
+
+        async Task<App.Domain.DTO.RetornoApi> Executar(ClaimsPrincipal usuario, int? statusCode)
+        {
+            var retorno = App.Domain.DTO.RetornoApi.Sucesso();
+            var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = usuario };
+            var contexto = new Microsoft.AspNetCore.Mvc.Filters.ResultExecutingContext(
+                new Microsoft.AspNetCore.Mvc.ActionContext(http, new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()),
+                [],
+                new Microsoft.AspNetCore.Mvc.ObjectResult(retorno) { StatusCode = statusCode },
+                new object());
+            await filtro.OnResultExecutionAsync(contexto, () => Task.FromResult<Microsoft.AspNetCore.Mvc.Filters.ResultExecutedContext>(null!));
+            return retorno;
+        }
+
+        Assert.NotNull((await Executar(principal, null)).Token);
+        Assert.Null((await Executar(principal, 400)).Token);
+        Assert.Null((await Executar(new ClaimsPrincipal(new ClaimsIdentity()), null)).Token);
+    }
+
+    [Fact]
     public void GetAuthData_DeveAceitarPrefixoBearerEmQualquerCaixaETokenSemPrefixo()
     {
         var token = _options.Token(new AuthData(5, TipoUsuario.Cliente));

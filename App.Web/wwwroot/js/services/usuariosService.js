@@ -13,3 +13,9 @@ async function Usuarios_Editar(payload) {
 async function Usuarios_UploadFotoPerfil(formData) {
     return PostFile('Usuarios/UploadFotoPerfil', formData);
 }
+
+// Foto (base64) de um cliente para o painel do administrador; '' quando não tem.
+async function Usuarios_ObterFotoPerfil(usuarioId) {
+    const dados = extrairDadosRetorno(await Get(`Usuarios/FotoPerfil/${encodeURIComponent(usuarioId)}`));
+    return dados?.url || '';
+}

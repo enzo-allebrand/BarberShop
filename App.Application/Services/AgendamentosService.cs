@@ -27,6 +27,7 @@ public class AgendamentosService : IAgendamentosService
     private readonly IRepositoryBase<HorariosFixos> _horariosFixosRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogService _logService;
+    private readonly ILogErroService _logErroService;
     private readonly ILogger<AgendamentosService> _logger;
 
     public AgendamentosService(
@@ -40,6 +41,7 @@ public class AgendamentosService : IAgendamentosService
         IRepositoryBase<HorariosFixos> horariosFixosRepository,
         IUnitOfWork unitOfWork,
         ILogService logService,
+        ILogErroService logErroService,
         ILogger<AgendamentosService> logger)
     {
         _agendamentoRepository = agendamentoRepository;
@@ -52,50 +54,48 @@ public class AgendamentosService : IAgendamentosService
         _horariosFixosRepository = horariosFixosRepository;
         _unitOfWork = unitOfWork;
         _logService = logService;
+        _logErroService = logErroService;
         _logger = logger;
     }
 
-    public IEnumerable<object> Listar()
+    // Painel do administrador: filtrado no banco (antes o painel baixava o histórico inteiro, com a foto de
+    // cada cliente repetida em cada agendamento, a cada 15 segundos, e filtrava no navegador).
+    public PainelAgendamentosDTO ObterPainel(DateTime data)
     {
-        return _agendamentoRepository
-            .Query(x => true)
-            .OrderByDescending(x => x.DataAgendamento)
-            .ThenBy(x => x.HorarioAgendamento)
-            .Select(x => new
-            {
-                x.Id,
-                x.DataAgendamento,
-                x.HorarioAgendamento,
-                x.StatusAgendamento,
-                x.Observacao,
-                x.FuncionarioId,
-                Clientes = new
-                {
-                    x.Clientes.Nome,
-                    x.Clientes.NumeroTelefone,
-                    FotoPerfil = x.Clientes.Usuario != null ? x.Clientes.Usuario.FotoPerfil : null
-                },
-                Servicos = new { x.Servicos.Nome, x.Servicos.Duracao, x.Servicos.Valor },
-                Funcionario = x.Funcionario != null ? new { x.Funcionario.Usuario.Nome } : null
-            })
-            .ToList();
+        var inicioDia = data.Date;
+        var fimDia = inicioDia.AddDays(1);
+
+        return new PainelAgendamentosDTO
+        {
+            Pendentes = ProjetarPainel(_agendamentoRepository
+                .Query(x => x.StatusAgendamento == StatusAgendamentoEnum.Pendente)
+                .OrderBy(x => x.DataAgendamento)
+                .ThenBy(x => x.HorarioAgendamento)),
+            AgendaDoDia = ProjetarPainel(_agendamentoRepository
+                .Query(x => x.DataAgendamento >= inicioDia
+                            && x.DataAgendamento < fimDia
+                            && x.StatusAgendamento != StatusAgendamentoEnum.Pendente)
+                .OrderBy(x => x.HorarioAgendamento))
+        };
     }
 
     public IEnumerable<AgendamentoDashboardDiaDTO> ObterDashboardUltimos7Dias(int? funcionarioId)
     {
         var hoje = DateTime.Today;
         var inicio = hoje.AddDays(-6);
+        var amanha = hoje.AddDays(1);
 
+        // Intervalo em vez de .Date: a comparação direta na coluna usa índice.
         var datasCriacao = _agendamentoRepository
-            .Query(x => x.DataCriacao.Date >= inicio
-                        && x.DataCriacao.Date <= hoje
+            .Query(x => x.DataCriacao >= inicio
+                        && x.DataCriacao < amanha
                         && x.StatusAgendamento != StatusAgendamentoEnum.Cancelado
                         && (funcionarioId == null || x.FuncionarioId == funcionarioId))
-            .Select(x => x.DataCriacao.Date)
+            .Select(x => x.DataCriacao)
             .ToList();
 
         var contagemPorDia = datasCriacao
-            .GroupBy(x => x)
+            .GroupBy(x => x.Date)
             .ToDictionary(g => g.Key, g => g.Count());
 
         return Enumerable.Range(0, 7)
@@ -108,7 +108,8 @@ public class AgendamentosService : IAgendamentosService
             .ToList();
     }
 
-    public IEnumerable<string> ListarHorariosDisponiveis(DateTime data, int servicoId, int funcionarioId)
+    // Cliente (anônimo ou logado sem ser administrador) só vê os dias dentro da agenda aberta do profissional.
+    public IEnumerable<string> ListarHorariosDisponiveis(DateTime data, int servicoId, int funcionarioId, AuthData? auth)
     {
         if (data.Date < DateTime.Today)
         {
@@ -123,10 +124,10 @@ public class AgendamentosService : IAgendamentosService
             throw new RegraNegocioException("O serviço selecionado não está disponível.");
         }
 
-        var funcionarioAtivo = _funcionarioRepository.Query(x => x.Id == funcionarioId && x.Ativo).Any();
-        if (!funcionarioAtivo)
+        var agenda = ObterAgendaFuncionarioAtivo(funcionarioId);
+        if (!PodeAgendarNaData(agenda.Configuracao, data, auth))
         {
-            throw new RegraNegocioException("Funcionário não encontrado ou inativo.");
+            return [];
         }
 
         var expediente = ObterExpediente();
@@ -137,9 +138,11 @@ public class AgendamentosService : IAgendamentosService
         }
 
         var dataSelecionada = data.Date;
+        var diaSeguinte = dataSelecionada.AddDays(1);
 
         var agendamentosDoDia = _agendamentoRepository
-            .Query(x => x.DataAgendamento.Date == dataSelecionada
+            .Query(x => x.DataAgendamento >= dataSelecionada
+                        && x.DataAgendamento < diaSeguinte
                         && x.FuncionarioId == funcionarioId
                         && x.StatusAgendamento != StatusAgendamentoEnum.Cancelado)
             .Select(x => new { Inicio = x.HorarioAgendamento, x.Servicos.Duracao })
@@ -174,7 +177,7 @@ public class AgendamentosService : IAgendamentosService
         return horariosDisponiveis;
     }
 
-    public void Incluir(CriarAgendamentoRequest request, AuthData? auth, string? ip)
+    public AgendamentoSolicitadoDTO Incluir(CriarAgendamentoRequest request, AuthData? auth, string? ip)
     {
         var telefoneNormalizado = TextoHelper.NormalizarTelefone(request.NumeroTelefoneCliente);
         if (string.IsNullOrWhiteSpace(telefoneNormalizado) || telefoneNormalizado.Length < 10 || telefoneNormalizado.Length > 15)
@@ -193,14 +196,32 @@ public class AgendamentosService : IAgendamentosService
             Observacao = request.Observacao
         };
 
-        var agendamento = IncluirInterno(objetoAgendamentoManual, aprovarAutomaticamente: false);
+        var agendamento = IncluirInterno(objetoAgendamentoManual, aprovarAutomaticamente: false, auth);
 
         _logService.InsereLog(auth, $"Solicitou o agendamento {agendamento.Id} ({DescreverAgendamento(agendamento)}).", ip);
+
+        return new AgendamentoSolicitadoDTO
+        {
+            Id = agendamento.Id,
+            NomeCliente = agendamento.Clientes.Nome,
+            TelefoneCliente = agendamento.Clientes.NumeroTelefone,
+            Servico = agendamento.Servicos.Nome,
+            Duracao = agendamento.Servicos.Duracao,
+            Valor = agendamento.Servicos.Valor,
+            Profissional = _funcionarioRepository
+                .Query(x => x.Id == agendamento.FuncionarioId)
+                .Select(x => x.Usuario.Nome)
+                .FirstOrDefault() ?? string.Empty,
+            DataAgendamento = agendamento.DataAgendamento,
+            HorarioAgendamento = agendamento.HorarioAgendamento,
+            Observacao = agendamento.Observacao,
+            StatusAgendamento = (int)agendamento.StatusAgendamento
+        };
     }
 
     public void IncluirManual(CriarAgendamentoManualRequestDTO requestDto, AuthData auth, string? ip)
     {
-        var agendamento = IncluirInterno(requestDto, aprovarAutomaticamente: true);
+        var agendamento = IncluirInterno(requestDto, aprovarAutomaticamente: true, auth);
 
         _logService.InsereLog(auth, $"Incluiu o agendamento manual {agendamento.Id} ({DescreverAgendamento(agendamento)}).", ip);
     }
@@ -267,20 +288,17 @@ public class AgendamentosService : IAgendamentosService
     {
         var fixos = _horariosFixosRepository
             .Query(x => true)
-            .Select(h => new
-            {
-                h.Id,
+            .Select(h => new HorarioFixoParaGerar(
                 h.UsuarioId,
                 h.ServicoId,
                 h.DiaDaSemana,
                 h.Horario,
                 h.RepetirACadaSemanas,
                 h.DataCriacao,
-                ServicoAtivo = h.Servico.Ativo,
-                DuracaoServico = h.Servico.Duracao,
-                NomeUsuario = h.Usuario.Nome,
-                TelefoneUsuario = h.Usuario.NumeroTelefone
-            })
+                h.Servico.Ativo,
+                h.Servico.Duracao,
+                h.Usuario.Nome,
+                h.Usuario.NumeroTelefone))
             .ToList();
 
         var funcionariosAtivos = _funcionarioRepository
@@ -296,106 +314,22 @@ public class AgendamentosService : IAgendamentosService
         }
 
         var expediente = ObterExpediente();
+        var inicioProximaSemana = DateTime.Today.AddDays(1); // Segunda
         var criados = 0;
-
-        var hoje = DateTime.Today;
-        var inicioProximaSemana = hoje.AddDays(1); // Segunda
 
         foreach (var fixo in fixos)
         {
-            if (fixo.RepetirACadaSemanas < 1 || !fixo.ServicoAtivo)
+            // Um horário fixo com problema não impede os demais: o erro vai para o LogErro e a rotina segue.
+            try
             {
-                continue;
-            }
-
-            var diasAteProximo = ((int)fixo.DiaDaSemana - (int)inicioProximaSemana.DayOfWeek + 7) % 7;
-            var dataAgendamento = inicioProximaSemana.AddDays(diasAteProximo);
-
-            if (!DiaDisponivelParaAgendamento(dataAgendamento, expediente.DiasFuncionamento))
-            {
-                continue;
-            }
-
-            if (fixo.Horario < expediente.Abertura || fixo.Horario + fixo.DuracaoServico > expediente.Fechamento)
-            {
-                continue;
-            }
-
-            if (DataEstaBloqueada(dataAgendamento))
-            {
-                continue;
-            }
-
-            var semanasPassadas = (dataAgendamento - fixo.DataCriacao.Date).Days / 7;
-            if (semanasPassadas < 0 || semanasPassadas % fixo.RepetirACadaSemanas != 0)
-            {
-                continue;
-            }
-
-            // Encontra o primeiro profissional ativo sem conflito de horário sob advisory lock
-            foreach (var funcionarioId in funcionariosAtivos)
-            {
-                var resultado = _unitOfWork.ExecuteInTransaction(() =>
-                {
-                    _unitOfWork.AcquireBookingLock(funcionarioId, dataAgendamento);
-
-                    var cliente = ObterOuCriarClienteDoUsuario(fixo.UsuarioId, fixo.NomeUsuario, fixo.TelefoneUsuario);
-
-                    var jaAgendadoCliente = _agendamentoRepository
-                        .Query(a => a.Clientes.Id == cliente.Id
-                                    && a.DataAgendamento == dataAgendamento
-                                    && a.HorarioAgendamento == fixo.Horario
-                                    && a.StatusAgendamento != StatusAgendamentoEnum.Cancelado)
-                        .Any();
-
-                    if (jaAgendadoCliente)
-                    {
-                        // Já existe para este cliente, não tenta outros funcionários
-                        return ResultadoAgendamentoFixo.JaExistia;
-                    }
-
-                    var horarioFinal = fixo.Horario + fixo.DuracaoServico;
-                    var agendamentosDia = _agendamentoRepository
-                        .Query(a => a.DataAgendamento == dataAgendamento
-                                    && a.FuncionarioId == funcionarioId
-                                    && a.StatusAgendamento != StatusAgendamentoEnum.Cancelado)
-                        .Select(a => new { Inicio = a.HorarioAgendamento, a.Servicos.Duracao })
-                        .ToList();
-
-                    var conflita = agendamentosDia.Any(a => fixo.Horario < a.Inicio + a.Duracao && horarioFinal > a.Inicio);
-                    if (conflita)
-                    {
-                        return ResultadoAgendamentoFixo.Conflito;
-                    }
-
-                    var servico = _servicoRepository.FindById(fixo.ServicoId)
-                                  ?? throw new RegraNegocioException("Serviço não encontrado.");
-
-                    _agendamentoRepository.Insert(new Agendamentos
-                    {
-                        Clientes = cliente,
-                        Servicos = servico,
-                        FuncionarioId = funcionarioId,
-                        DataAgendamento = dataAgendamento,
-                        HorarioAgendamento = fixo.Horario,
-                        Observacao = "Agendamento Fixo Automático",
-                        StatusAgendamento = StatusAgendamentoEnum.Pendente,
-                        FoiPago = false,
-                        DataCriacao = DateTime.Now
-                    });
-
-                    return ResultadoAgendamentoFixo.Criado;
-                });
-
-                if (resultado == ResultadoAgendamentoFixo.Criado)
+                if (GerarAgendamentoFixo(fixo, funcionariosAtivos, expediente, inicioProximaSemana))
                 {
                     criados++;
                 }
-
-                if (resultado != ResultadoAgendamentoFixo.Conflito)
-                {
-                    break;
-                }
+            }
+            catch (Exception ex)
+            {
+                _logErroService.RegistrarInterno(ex);
             }
         }
 
@@ -405,6 +339,110 @@ public class AgendamentosService : IAgendamentosService
         }
 
         return criados;
+    }
+
+    private record HorarioFixoParaGerar(
+        int UsuarioId,
+        int ServicoId,
+        DayOfWeek DiaDaSemana,
+        TimeSpan Horario,
+        int RepetirACadaSemanas,
+        DateTime DataCriacao,
+        bool ServicoAtivo,
+        TimeSpan DuracaoServico,
+        string NomeUsuario,
+        string TelefoneUsuario);
+
+    // Agendamento da próxima semana de um horário fixo, no primeiro profissional ativo sem conflito
+    // (sob advisory lock). Devolve true se criou.
+    private bool GerarAgendamentoFixo(
+        HorarioFixoParaGerar fixo,
+        List<int> funcionariosAtivos,
+        (TimeSpan Abertura, TimeSpan Fechamento, DiasFuncionamentoEnum DiasFuncionamento) expediente,
+        DateTime inicioProximaSemana)
+    {
+        if (fixo.RepetirACadaSemanas < 1 || !fixo.ServicoAtivo)
+        {
+            return false;
+        }
+
+        var diasAteProximo = ((int)fixo.DiaDaSemana - (int)inicioProximaSemana.DayOfWeek + 7) % 7;
+        var dataAgendamento = inicioProximaSemana.AddDays(diasAteProximo);
+
+        if (!DiaDisponivelParaAgendamento(dataAgendamento, expediente.DiasFuncionamento)
+            || fixo.Horario < expediente.Abertura
+            || fixo.Horario + fixo.DuracaoServico > expediente.Fechamento
+            || DataEstaBloqueada(dataAgendamento))
+        {
+            return false;
+        }
+
+        var semanasPassadas = (dataAgendamento - fixo.DataCriacao.Date).Days / 7;
+        if (semanasPassadas < 0 || semanasPassadas % fixo.RepetirACadaSemanas != 0)
+        {
+            return false;
+        }
+
+        foreach (var funcionarioId in funcionariosAtivos)
+        {
+            var resultado = _unitOfWork.ExecuteInTransaction(() =>
+            {
+                _unitOfWork.AcquireBookingLock(funcionarioId, dataAgendamento);
+
+                var cliente = ObterOuCriarClienteDoUsuario(fixo.UsuarioId, fixo.NomeUsuario, fixo.TelefoneUsuario);
+
+                var jaAgendadoCliente = _agendamentoRepository
+                    .Query(a => a.Clientes.Id == cliente.Id
+                                && a.DataAgendamento == dataAgendamento
+                                && a.HorarioAgendamento == fixo.Horario
+                                && a.StatusAgendamento != StatusAgendamentoEnum.Cancelado)
+                    .Any();
+
+                if (jaAgendadoCliente)
+                {
+                    // Já existe para este cliente: não tenta outros funcionários.
+                    return ResultadoAgendamentoFixo.JaExistia;
+                }
+
+                var horarioFinal = fixo.Horario + fixo.DuracaoServico;
+                var agendamentosDia = _agendamentoRepository
+                    .Query(a => a.DataAgendamento == dataAgendamento
+                                && a.FuncionarioId == funcionarioId
+                                && a.StatusAgendamento != StatusAgendamentoEnum.Cancelado)
+                    .Select(a => new { Inicio = a.HorarioAgendamento, a.Servicos.Duracao })
+                    .ToList();
+
+                if (agendamentosDia.Any(a => fixo.Horario < a.Inicio + a.Duracao && horarioFinal > a.Inicio))
+                {
+                    return ResultadoAgendamentoFixo.Conflito;
+                }
+
+                var servico = _servicoRepository.FindById(fixo.ServicoId)
+                              ?? throw new RegraNegocioException("Serviço não encontrado.");
+
+                _agendamentoRepository.Insert(new Agendamentos
+                {
+                    Clientes = cliente,
+                    Servicos = servico,
+                    FuncionarioId = funcionarioId,
+                    DataAgendamento = dataAgendamento,
+                    HorarioAgendamento = fixo.Horario,
+                    Observacao = "Agendamento Fixo Automático",
+                    StatusAgendamento = StatusAgendamentoEnum.Pendente,
+                    FoiPago = false,
+                    DataCriacao = DateTime.Now
+                });
+
+                return ResultadoAgendamentoFixo.Criado;
+            });
+
+            if (resultado != ResultadoAgendamentoFixo.Conflito)
+            {
+                return resultado == ResultadoAgendamentoFixo.Criado;
+            }
+        }
+
+        return false;
     }
 
     private enum ResultadoAgendamentoFixo
@@ -467,7 +505,7 @@ public class AgendamentosService : IAgendamentosService
             _ => false
         };
 
-    private Agendamentos IncluirInterno(CriarAgendamentoManualRequestDTO requestDto, bool aprovarAutomaticamente)
+    private Agendamentos IncluirInterno(CriarAgendamentoManualRequestDTO requestDto, bool aprovarAutomaticamente, AuthData? auth)
     {
         if (string.IsNullOrWhiteSpace(requestDto.NomeCliente))
         {
@@ -517,8 +555,14 @@ public class AgendamentosService : IAgendamentosService
                 throw new RegraNegocioException("A data selecionada está bloqueada por folga ou feriado.");
             }
 
+            var agenda = ObterAgendaFuncionarioAtivo(requestDto.FuncionarioId);
+            if (!PodeAgendarNaData(agenda.Configuracao, requestDto.DataAgendamento, auth))
+            {
+                throw new RegraNegocioException(AberturaAgenda.MensagemForaDaAgenda(agenda.Nome, agenda.Configuracao, DateTime.Now));
+            }
+
             var horarioSolicitado = requestDto.HorarioAgendamento.ToString(@"hh\:mm");
-            var horariosDisponiveis = ListarHorariosDisponiveis(requestDto.DataAgendamento, requestDto.ServicoId, requestDto.FuncionarioId);
+            var horariosDisponiveis = ListarHorariosDisponiveis(requestDto.DataAgendamento, requestDto.ServicoId, requestDto.FuncionarioId, auth);
 
             if (!horariosDisponiveis.Contains(horarioSolicitado))
             {
@@ -552,6 +596,45 @@ public class AgendamentosService : IAgendamentosService
             return novoAgendamento;
         });
     }
+
+    private record AgendaFuncionario(string Nome, AberturaAgenda.Configuracao Configuracao);
+
+    private AgendaFuncionario ObterAgendaFuncionarioAtivo(int funcionarioId)
+        => _funcionarioRepository
+               .Query(x => x.Id == funcionarioId && x.Ativo)
+               .Select(x => new AgendaFuncionario(
+                   x.Usuario != null ? x.Usuario.Nome : string.Empty,
+                   new AberturaAgenda.Configuracao(x.AgendaModo, x.AgendaDiaAbertura, x.AgendaHoraAbertura, x.AgendaUltimoDia, x.AgendaDiasJanela)))
+               .FirstOrDefault()
+           ?? throw new RegraNegocioException("Funcionário não encontrado ou inativo.");
+
+    // O administrador agenda fora da agenda aberta (encaixe, agendamento manual).
+    private static bool PodeAgendarNaData(AberturaAgenda.Configuracao agenda, DateTime data, AuthData? auth)
+        => auth?.EhAdministrador == true
+           || AberturaAgenda.UltimoDiaLiberado(agenda, DateTime.Now) is not { } limite
+           || data.Date <= limite;
+
+    private static List<AgendamentoPainelDTO> ProjetarPainel(IQueryable<Agendamentos> query)
+        => query
+            .Select(x => new AgendamentoPainelDTO
+            {
+                Id = x.Id,
+                DataAgendamento = x.DataAgendamento,
+                HorarioAgendamento = x.HorarioAgendamento,
+                StatusAgendamento = (int)x.StatusAgendamento,
+                Observacao = x.Observacao,
+                ClienteNome = x.Clientes.Nome,
+                ClienteTelefone = x.Clientes.NumeroTelefone,
+                ClienteUsuarioId = x.Clientes.UsuarioId,
+                // IS NOT NULL no banco: a foto em si não trafega aqui.
+                ClienteTemFoto = x.Clientes.Usuario != null && x.Clientes.Usuario.FotoPerfil != null,
+                ServicoNome = x.Servicos.Nome,
+                ServicoDuracao = x.Servicos.Duracao,
+                ServicoValor = x.Servicos.Valor,
+                FuncionarioId = x.FuncionarioId,
+                FuncionarioNome = x.Funcionario != null ? x.Funcionario.Usuario.Nome : null
+            })
+            .ToList();
 
     private static string DescreverAgendamento(Agendamentos agendamento)
         => $"{agendamento.DataAgendamento:dd/MM/yyyy} às {agendamento.HorarioAgendamento.ToString(@"hh\:mm")}, funcionário {agendamento.FuncionarioId}";

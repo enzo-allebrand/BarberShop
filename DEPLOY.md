@@ -26,7 +26,8 @@ publicadas pelo workflow `.github/workflows/deploy.yml`, que roda `docker compos
 | `ConnectionStrings__DefaultConnection` | sim | Postgres da aplicação |
 | `Jwt__Secret` | sim | ≥ 32 bytes aleatórios (`openssl rand -base64 48`). Trocar invalida as sessões. |
 | `Cors__AllowedOrigins__0` (`__1`...) | sim | URL pública do Web |
-| `Jwt__Issuer` / `Jwt__Audience` / `Jwt__ExpirationMinutes` | não | padrões `BarberShop.Api` / `BarberShop.Web` / `480` |
+| `Jwt__Issuer` / `Jwt__Audience` / `Jwt__ExpirationMinutes` | não | padrões `BarberShop.Api` / `BarberShop.Web` / `480` (validade do token, renovada a cada resposta) |
+| `Jwt__SessaoMaximaHoras` | não | padrão `12`: teto da sessão a partir do login (a renovação automática nunca passa dele) |
 
 ### `web`
 | Variável | Obrigatória | Observação |

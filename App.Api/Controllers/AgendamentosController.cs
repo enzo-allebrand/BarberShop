@@ -18,15 +18,16 @@ public class AgendamentosController : BarberShopControllerBase
         _service = service;
     }
 
-    [HttpGet("Listar")]
+    // Solicitações pendentes + agenda do dia escolhido (o painel atualiza a cada 15 s).
+    [HttpGet("Painel")]
     [Authorize(Policy = nameof(TipoUsuario.Administrador))]
-    public ActionResult<RetornoApi> Listar()
-        => Ok(RetornoApi.Sucesso(_service.Listar()));
+    public ActionResult<RetornoApi> Painel([FromQuery] DateTime data)
+        => Ok(RetornoApi.Sucesso(_service.ObterPainel(data)));
 
     [HttpGet("ListarHorariosDisponiveis")]
     [AllowAnonymous]
     public ActionResult<RetornoApi> ListarHorariosDisponiveis([FromQuery] DateTime data, [FromQuery] int servicoId, [FromQuery] int funcionarioId)
-        => Ok(RetornoApi.Sucesso(_service.ListarHorariosDisponiveis(data, servicoId, funcionarioId)));
+        => Ok(RetornoApi.Sucesso(_service.ListarHorariosDisponiveis(data, servicoId, funcionarioId, ObterAuthOpcional())));
 
     [HttpGet("DashboardUltimos7Dias")]
     [Authorize(Policy = nameof(TipoUsuario.Administrador))]
@@ -39,8 +40,8 @@ public class AgendamentosController : BarberShopControllerBase
     [MensagemConflito("Este horário acabou de ser reservado. Escolha outro horário disponível.")]
     public ActionResult<RetornoApi> Incluir([FromBody] CriarAgendamentoRequest request)
     {
-        _service.Incluir(request, ObterAuthOpcional(), ObterIp());
-        return Ok(RetornoApi.Sucesso(message: "Solicitação de agendamento enviada com sucesso!"));
+        var resumo = _service.Incluir(request, ObterAuthOpcional(), ObterIp());
+        return Ok(RetornoApi.Sucesso(resumo, "Solicitação de agendamento enviada com sucesso!"));
     }
 
     [HttpPost("IncluirManual")]

@@ -10,6 +10,10 @@ public class AuthData
     public int IdUsuario { get; set; }
     public TipoUsuario Permissao { get; set; }
 
+    // Teto da sessão (UTC), fixado no login e levado no claim "sessao_expira": a renovação automática
+    // (RenovarTokenFilter) nunca passa dele. Null = sessão nova (o teto é calculado na emissão).
+    public DateTime? SessaoExpiraEm { get; set; }
+
     public bool EhAdministrador => Permissao == TipoUsuario.Administrador;
 
     public AuthData(int idUsuario, TipoUsuario permissao)

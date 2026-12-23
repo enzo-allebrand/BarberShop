@@ -1,5 +1,8 @@
 const API_FALLBACK_DEV = 'https://localhost:7243/';
-const AUTH_TOKEN_KEY = 'barbershop-token';
+// Token de sessão no cookie (como no Portal do Servidor): vale em todas as abas e sobrevive a fechar o
+// navegador até expirar. A API só lê o header Authorization, nunca o cookie (sem risco de CSRF).
+const AUTH_TOKEN_COOKIE = 'BS-Token';
+const AUTH_TOKEN_LEGADO = 'barbershop-token';
 
 // Status do RetornoApi ({ status, data, message, token, codigoErro }) devolvido pela API.
 const STATUS_RETORNO_API = Object.freeze({
@@ -79,34 +82,52 @@ function ResolveUrl(url) {
     return url.startsWith('http') ? url : GetApiAddress() + url;
 }
 
-/* ===== Token de sessão (sessionStorage) ===== */
+/* ===== Token de sessão (cookie BS-Token) ===== */
 function getAuthToken() {
-    try {
-        return sessionStorage.getItem(AUTH_TOKEN_KEY) || null;
-    } catch {
-        return null;
+    const token = GetCookie(AUTH_TOKEN_COOKIE);
+    if (token) {
+        return token;
     }
+
+    // Sessão aberta antes da troca para cookie (ficava no sessionStorage): migra uma vez.
+    try {
+        const legado = sessionStorage.getItem(AUTH_TOKEN_LEGADO);
+        if (legado) {
+            sessionStorage.removeItem(AUTH_TOKEN_LEGADO);
+            salvarAuthToken(legado);
+            return legado;
+        }
+    } catch { /* ignora */ }
+
+    return null;
 }
 
+// O cookie expira junto com o token (claim "exp"): a API renova o token a cada resposta, até o teto de 12h.
 function salvarAuthToken(token) {
     if (!token) {
         return;
     }
-    try {
-        sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-    } catch { /* ignora */ }
+    SetCookie(AUTH_TOKEN_COOKIE, token, _SegundosAteExpirar(token));
 }
 
 function limparAuthToken() {
+    DeleteCookie(AUTH_TOKEN_COOKIE);
     try {
-        sessionStorage.removeItem(AUTH_TOKEN_KEY);
+        sessionStorage.removeItem(AUTH_TOKEN_LEGADO);
     } catch { /* ignora */ }
-    if (typeof DeleteCookie === 'function') {
-        DeleteCookie('CP-Token');
+}
+
+// Só lê o "exp" para a validade do cookie; quem valida o token é a API.
+function _SegundosAteExpirar(token) {
+    try {
+        const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        return payload.exp - Math.floor(Date.now() / 1000);
+    } catch {
+        return undefined;
     }
 }
 
-// O token só vem no login (RetornoApi.token): fica salvo antes de a tela receber a resposta.
+// Login e toda resposta autenticada trazem RetornoApi.token (sessão deslizante): salva antes de a tela receber.
 function _AtualizarTokenSePresente(response) {
     if (response?.token) {
         salvarAuthToken(response.token);

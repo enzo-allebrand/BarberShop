@@ -18,39 +18,11 @@ public class ServicosService : IServicosService
         _logService = logService;
     }
 
-    public IEnumerable<object> ListarAtivos()
-    {
-        return _servicoRepository
-            .Query(x => x.Ativo)
-            .OrderBy(x => x.Nome)
-            .Select(x => new
-            {
-                x.Id,
-                x.Nome,
-                x.Duracao,
-                x.Valor,
-                x.Descricao,
-                x.Ativo
-            })
-            .ToList();
-    }
+    public List<ServicoResponseDTO> ListarAtivos()
+        => Projetar(_servicoRepository.Query(x => x.Ativo));
 
-    public IEnumerable<object> ListarTodos()
-    {
-        return _servicoRepository
-            .Query(x => true)
-            .OrderBy(x => x.Nome)
-            .Select(x => new
-            {
-                x.Id,
-                x.Nome,
-                x.Duracao,
-                x.Valor,
-                x.Descricao,
-                x.Ativo
-            })
-            .ToList();
-    }
+    public List<ServicoResponseDTO> ListarTodos()
+        => Projetar(_servicoRepository.Query(x => true));
 
     public void Incluir(CriarServicoRequestDTO request, AuthData auth, string? ip)
     {
@@ -105,4 +77,18 @@ public class ServicosService : IServicosService
 
         _logService.InsereLog(auth, $"{(ativo ? "Ativou" : "Desativou")} o serviço {servico.Id} ({servico.Nome}).", ip);
     }
+
+    private static List<ServicoResponseDTO> Projetar(IQueryable<Servicos> query)
+        => query
+            .OrderBy(x => x.Nome)
+            .Select(x => new ServicoResponseDTO
+            {
+                Id = x.Id,
+                Nome = x.Nome,
+                Descricao = x.Descricao,
+                Duracao = x.Duracao,
+                Valor = x.Valor,
+                Ativo = x.Ativo
+            })
+            .ToList();
 }

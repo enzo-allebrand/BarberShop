@@ -24,6 +24,7 @@ public class AgendamentosServiceTests
     private readonly IRepositoryBase<FolgasFeriados> _folgaRepo = Substitute.For<IRepositoryBase<FolgasFeriados>>();
     private readonly IRepositoryBase<HorariosFixos> _horariosFixosRepo = Substitute.For<IRepositoryBase<HorariosFixos>>();
     private readonly ILogService _logService = Substitute.For<ILogService>();
+    private readonly ILogErroService _logErroService = Substitute.For<ILogErroService>();
     private readonly IUnitOfWork _unitOfWork;
 
     private readonly List<Agendamentos> _agendamentos = [];
@@ -71,13 +72,14 @@ public class AgendamentosServiceTests
             _horariosFixosRepo,
             _unitOfWork,
             _logService,
+            _logErroService,
             NullLogger<AgendamentosService>.Instance);
     }
 
     private (Servicos servico, Funcionarios funcionario, DateTime diaFuturo) ConfigurarCenarioPadrao()
     {
         var servico = new Servicos { Id = 1, Nome = "Corte", Duracao = TimeSpan.FromMinutes(60), Valor = 50m, Ativo = true };
-        var funcionario = new Funcionarios { Id = 2, UsuarioId = 10, Ativo = true };
+        var funcionario = new Funcionarios { Id = 2, UsuarioId = 10, Ativo = true, Usuario = new Usuarios { Id = 10, Nome = "Carlos" } };
         _servicos.Add(servico);
         _funcionarios.Add(funcionario);
         _servicoRepo.FindById(1).Returns(servico);
@@ -93,7 +95,7 @@ public class AgendamentosServiceTests
         _funcionarios.Add(new Funcionarios { Id = 2, UsuarioId = 10, Ativo = true });
 
         var ex = Assert.Throws<RegraNegocioException>(() =>
-            _service.ListarHorariosDisponiveis(DateTime.Today.AddDays(1), servicoId: 1, funcionarioId: 2));
+            _service.ListarHorariosDisponiveis(DateTime.Today.AddDays(1), servicoId: 1, funcionarioId: 2, auth: null));
 
         Assert.Contains("não está disponível", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
@@ -123,7 +125,7 @@ public class AgendamentosServiceTests
             StatusAgendamento = StatusAgendamentoEnum.Cancelado
         });
 
-        var horarios = _service.ListarHorariosDisponiveis(dia, servico.Id, funcionario.Id).ToList();
+        var horarios = _service.ListarHorariosDisponiveis(dia, servico.Id, funcionario.Id, auth: null).ToList();
 
         Assert.DoesNotContain("09:00", horarios);
         Assert.DoesNotContain("09:30", horarios);
@@ -285,6 +287,115 @@ public class AgendamentosServiceTests
         _logService.DidNotReceiveWithAnyArgs().InsereLog(default, default!, default);
     }
 
+    [Fact]
+    public void Incluir_DevolveOResumoDaSolicitacaoParaATelaDeConfirmacao()
+    {
+        var (servico, funcionario, dia) = ConfigurarCenarioPadrao();
+        _agendamentoRepo.When(r => r.Insert(Arg.Any<Agendamentos>()))
+            .Do(c =>
+            {
+                var agendamento = c.Arg<Agendamentos>();
+                agendamento.Id = 77;
+                _agendamentos.Add(agendamento);
+            });
+
+        var resumo = _service.Incluir(new CriarAgendamentoRequest
+        {
+            NomeCliente = "  Pedro  ",
+            NumeroTelefoneCliente = "(55) 99999-8888",
+            ServicoId = servico.Id,
+            FuncionarioId = funcionario.Id,
+            DataAgendamento = dia,
+            HorarioAgendamento = TimeSpan.FromHours(10),
+            Observacao = "Degradê"
+        }, null, MockHelper.IpTeste);
+
+        Assert.Equal(77, resumo.Id);
+        Assert.Equal("Pedro", resumo.NomeCliente);
+        Assert.Equal("55999998888", resumo.TelefoneCliente);
+        Assert.Equal("Corte", resumo.Servico);
+        Assert.Equal(50m, resumo.Valor);
+        Assert.Equal(TimeSpan.FromMinutes(60), resumo.Duracao);
+        Assert.Equal("Carlos", resumo.Profissional);
+        Assert.Equal(dia.Date, resumo.DataAgendamento);
+        Assert.Equal(TimeSpan.FromHours(10), resumo.HorarioAgendamento);
+        Assert.Equal("Degradê", resumo.Observacao);
+        Assert.Equal((int)StatusAgendamentoEnum.Pendente, resumo.StatusAgendamento);
+    }
+
+    [Fact]
+    public void AgendaAberta_ClienteNaoVeNemAgendaDepoisDoUltimoDiaLiberadoMasOAdminSim()
+    {
+        var (servico, funcionario, dia) = ConfigurarCenarioPadrao();
+        funcionario.AgendaModo = ModoAberturaAgendaEnum.JanelaMovel;
+        funcionario.AgendaDiasJanela = 1; // até amanhã; o cenário agenda depois de amanhã
+
+        Assert.Empty(_service.ListarHorariosDisponiveis(dia, servico.Id, funcionario.Id, auth: null));
+        Assert.NotEmpty(_service.ListarHorariosDisponiveis(dia, servico.Id, funcionario.Id, _admin));
+
+        var ex = Assert.Throws<RegraNegocioException>(() => _service.Incluir(new CriarAgendamentoRequest
+        {
+            NomeCliente = "Pedro",
+            NumeroTelefoneCliente = "55999998888",
+            ServicoId = servico.Id,
+            FuncionarioId = funcionario.Id,
+            DataAgendamento = dia,
+            HorarioAgendamento = TimeSpan.FromHours(9)
+        }, null, MockHelper.IpTeste));
+
+        Assert.Contains("A agenda de Carlos está aberta até", ex.Message);
+        _agendamentoRepo.DidNotReceive().Insert(Arg.Any<Agendamentos>());
+
+        // Encaixe do administrador passa.
+        _service.IncluirManual(new CriarAgendamentoManualRequestDTO
+        {
+            NomeCliente = "Pedro",
+            NumeroTelefoneCliente = "55999998888",
+            ServicoId = servico.Id,
+            FuncionarioId = funcionario.Id,
+            DataAgendamento = dia,
+            HorarioAgendamento = TimeSpan.FromHours(9)
+        }, _admin, MockHelper.IpTeste);
+        _agendamentoRepo.Received(1).Insert(Arg.Any<Agendamentos>());
+    }
+
+    [Fact]
+    public void ObterPainel_TrazTodasAsPendentesESoAAgendaDoDiaEscolhido()
+    {
+        var servico = new Servicos { Id = 1, Nome = "Corte", Duracao = TimeSpan.FromMinutes(30), Valor = 40m, Ativo = true };
+        var cliente = new Clientes { Id = 5, Nome = "Ana", NumeroTelefone = "55999990001" };
+        var dia = DateTime.Today.AddDays(3);
+
+        Agendamentos Novo(int id, DateTime data, int hora, StatusAgendamentoEnum status) => new()
+        {
+            Id = id,
+            Clientes = cliente,
+            Servicos = servico,
+            DataAgendamento = data,
+            HorarioAgendamento = TimeSpan.FromHours(hora),
+            StatusAgendamento = status
+        };
+
+        _agendamentos.AddRange([
+            Novo(1, dia.AddDays(5), 9, StatusAgendamentoEnum.Pendente),
+            Novo(2, dia, 15, StatusAgendamentoEnum.Aprovado),
+            Novo(3, dia, 10, StatusAgendamentoEnum.Cancelado),
+            Novo(4, dia, 11, StatusAgendamentoEnum.Pendente),
+            Novo(5, dia.AddDays(1), 9, StatusAgendamentoEnum.Aprovado)
+        ]);
+
+        var painel = _service.ObterPainel(dia.AddHours(14));
+
+        Assert.Equal([4, 1], painel.Pendentes.Select(x => x.Id));
+        Assert.Equal([3, 2], painel.AgendaDoDia.Select(x => x.Id));
+        Assert.All(painel.AgendaDoDia, x =>
+        {
+            Assert.Equal("Ana", x.ClienteNome);
+            Assert.False(x.ClienteTemFoto);
+            Assert.Null(x.FuncionarioNome);
+        });
+    }
+
     /* =====================================================================
      * ROTINA SEMANAL DOS HORÁRIOS FIXOS (GerarAgendamentosFixosDaProximaSemana)
      * ===================================================================== */
@@ -357,6 +468,31 @@ public class AgendamentosServiceTests
         _unitOfWork.Received(1).AcquireBookingLock(2, DataProximoFixo);
         _logService.Received(1).InsereLog(Arg.Is<AuthData?>(a => a == null), Arg.Is<string>(s => s.Contains("criou 1 agendamento")),
             Arg.Is<string?>(ip => ip == null), Arg.Any<int?>(), Arg.Any<string?>(), Arg.Any<string?>());
+    }
+
+    [Fact]
+    public void GerarAgendamentosFixos_ErroEmUmHorarioNaoImpedeOsDemais()
+    {
+        ConfigurarHorarioFixo();
+        _funcionarios.Add(new Funcionarios { Id = 2, UsuarioId = 10, Ativo = true });
+        var servicoRemovido = new Servicos { Id = 99, Nome = "Removido", Duracao = TimeSpan.FromMinutes(30), Ativo = true };
+        _horariosFixos.Insert(0, new HorariosFixos
+        {
+            Id = 2,
+            UsuarioId = 8,
+            Usuario = new Usuarios { Id = 8, Nome = "Bruno", NumeroTelefone = "55999996666" },
+            ServicoId = 99,
+            Servico = servicoRemovido,
+            DiaDaSemana = DataProximoFixo.DayOfWeek,
+            Horario = TimeSpan.FromHours(9),
+            RepetirACadaSemanas = 1,
+            DataCriacao = DataProximoFixo
+        });
+
+        var criados = _service.GerarAgendamentosFixosDaProximaSemana();
+
+        Assert.Equal(1, criados);
+        _logErroService.Received(1).RegistrarInterno(Arg.Is<Exception>(e => e is RegraNegocioException), Arg.Any<AuthData?>());
     }
 
     [Fact]

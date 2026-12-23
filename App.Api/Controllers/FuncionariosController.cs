@@ -43,4 +43,18 @@ public class FuncionariosController : BarberShopControllerBase
         _service.AlterarStatus(id, ativo, ObterAuth(), ObterIp());
         return Ok(RetornoApi.Sucesso(message: "Status do funcionário atualizado."));
     }
+
+    // Até quando os clientes podem agendar com o profissional (sempre aberta, semanal ou janela móvel).
+    [HttpPost("ConfigurarAgenda")]
+    [Authorize(Policy = nameof(TipoUsuario.Administrador))]
+    public ActionResult<RetornoApi> ConfigurarAgenda([FromBody] ConfigurarAgendaRequestDTO request)
+    {
+        _service.ConfigurarAgenda(request, ObterAuth(), ObterIp());
+        return Ok(RetornoApi.Sucesso(message: "Agenda do profissional atualizada."));
+    }
+
+    [HttpPost("SimularAgenda")]
+    [Authorize(Policy = nameof(TipoUsuario.Administrador))]
+    public ActionResult<RetornoApi> SimularAgenda([FromBody] ConfigurarAgendaRequestDTO request)
+        => Ok(RetornoApi.Sucesso(_service.SimularAgenda(request)));
 }

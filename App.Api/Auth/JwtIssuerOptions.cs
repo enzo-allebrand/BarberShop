@@ -7,7 +7,10 @@ using Microsoft.IdentityModel.Tokens;
 namespace App.Api.Auth;
 
 // Emissão e leitura do JWT de sessão. Configurado no Startup (seção "Jwt" do appsettings /
-// variáveis Jwt__Secret, Jwt__Issuer, Jwt__Audience, Jwt__ExpirationMinutes).
+// variáveis Jwt__Secret, Jwt__Issuer, Jwt__Audience, Jwt__ExpirationMinutes, Jwt__SessaoMaximaHoras).
+//  - Sessão deslizante (como no Portal do Servidor): o token vale ValidFor e é renovado em toda resposta
+//    autenticada (RenovarTokenFilter); o painel aberto com atualização automática não cai.
+//  - Teto: claim "sessao_expira" = login + SessaoMaxima (12h). Nenhuma renovação passa dele.
 //  - Claims: "sub" = AuthData.ToTokenSubject() ("{IdUsuario}.{Permissao}") e "Permissao" = nome do
 //    TipoUsuario, usado pelas policies ([Authorize(Policy = nameof(TipoUsuario.Administrador))]).
 //  - GetAuthData valida de verdade (assinatura, algoritmo, issuer, audience e validade) antes de confiar
@@ -16,10 +19,12 @@ public class JwtIssuerOptions
 {
     public const string SecaoConfiguracao = "Jwt";
     public const string ClaimPermissao = "Permissao";
+    public const string ClaimSessaoExpira = "sessao_expira";
 
     public string Issuer { get; set; } = "BarberShop.Api";
     public string Audience { get; set; } = "BarberShop.Web";
     public TimeSpan ValidFor { get; set; } = TimeSpan.FromHours(8);
+    public TimeSpan SessaoMaxima { get; set; } = TimeSpan.FromHours(12);
     public TimeSpan ClockSkew { get; set; } = TimeSpan.FromMinutes(1);
     public SigningCredentials SigningCredentials { get; set; } = null!;
 
@@ -43,12 +48,25 @@ public class JwtIssuerOptions
     {
         var agora = DateTime.UtcNow;
 
+        // Teto em segundos inteiros (mesma precisão do claim), fixado na primeira emissão (login).
+        var teto = auth.SessaoExpiraEm.HasValue
+            ? DateTime.SpecifyKind(auth.SessaoExpiraEm.Value, DateTimeKind.Utc)
+            : DateTimeOffset.FromUnixTimeSeconds(new DateTimeOffset(agora.Add(SessaoMaxima)).ToUnixTimeSeconds()).UtcDateTime;
+
+        if (teto <= agora)
+        {
+            throw new NaoAutenticadoException("Sessão expirada. Faça login novamente.");
+        }
+
+        var expira = agora.Add(ValidFor) < teto ? agora.Add(ValidFor) : teto;
+
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, auth.ToTokenSubject()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new(JwtRegisteredClaimNames.Iat, new DateTimeOffset(agora).ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64),
-            new(ClaimPermissao, auth.Permissao.ToString())
+            new(ClaimPermissao, auth.Permissao.ToString()),
+            new(ClaimSessaoExpira, new DateTimeOffset(teto).ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64)
         };
 
         var jwt = new JwtSecurityToken(
@@ -56,7 +74,7 @@ public class JwtIssuerOptions
             audience: Audience,
             claims: claims,
             notBefore: agora,
-            expires: agora.Add(ValidFor),
+            expires: expira,
             signingCredentials: SigningCredentials);
 
         return new JwtSecurityTokenHandler().WriteToken(jwt);
@@ -94,5 +112,14 @@ public class JwtIssuerOptions
 
     // Principal já validado pelo middleware JwtBearer (MapInboundClaims = false).
     public static AuthData GetAuthData(ClaimsPrincipal principal)
-        => AuthData.Parse(principal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value);
+    {
+        var auth = AuthData.Parse(principal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value);
+
+        if (long.TryParse(principal.FindFirst(ClaimSessaoExpira)?.Value, out var sessaoExpira))
+        {
+            auth.SessaoExpiraEm = DateTimeOffset.FromUnixTimeSeconds(sessaoExpira).UtcDateTime;
+        }
+
+        return auth;
+    }
 }

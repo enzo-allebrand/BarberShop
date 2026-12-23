@@ -59,7 +59,7 @@ public class ControllersSecurityAndRetornoApiTests
      * ===================================================================== */
 
     [Theory]
-    [InlineData(typeof(AgendamentosController), nameof(AgendamentosController.Listar))]
+    [InlineData(typeof(AgendamentosController), nameof(AgendamentosController.Painel))]
     [InlineData(typeof(AgendamentosController), nameof(AgendamentosController.DashboardUltimos7Dias))]
     [InlineData(typeof(AgendamentosController), nameof(AgendamentosController.IncluirManual))]
     [InlineData(typeof(AgendamentosController), nameof(AgendamentosController.AprovarSolicitacao))]
@@ -67,11 +67,14 @@ public class ControllersSecurityAndRetornoApiTests
     [InlineData(typeof(FuncionariosController), nameof(FuncionariosController.Listar))]
     [InlineData(typeof(FuncionariosController), nameof(FuncionariosController.Cadastrar))]
     [InlineData(typeof(FuncionariosController), nameof(FuncionariosController.AlterarStatus))]
+    [InlineData(typeof(FuncionariosController), nameof(FuncionariosController.ConfigurarAgenda))]
+    [InlineData(typeof(FuncionariosController), nameof(FuncionariosController.SimularAgenda))]
     [InlineData(typeof(ParametrosController), nameof(ParametrosController.Salvar))]
     [InlineData(typeof(ServicosController), nameof(ServicosController.ListarTodos))]
     [InlineData(typeof(ServicosController), nameof(ServicosController.Incluir))]
     [InlineData(typeof(ServicosController), nameof(ServicosController.AlterarStatus))]
     [InlineData(typeof(UsuariosController), nameof(UsuariosController.Excluir))]
+    [InlineData(typeof(UsuariosController), nameof(UsuariosController.FotoPerfil))]
     public void EndpointsAdministrativos_DevemExigirPolicyAdministrador(Type controllerType, string actionName)
     {
         var method = controllerType.GetMethod(actionName);

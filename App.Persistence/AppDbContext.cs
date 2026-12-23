@@ -7,6 +7,11 @@ public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
+    }
+
+    // Uma vez por processo (antes ficava no construtor, executado a cada requisição).
+    static AppDbContext()
+    {
         AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
     }
 
@@ -37,6 +42,13 @@ public class AppDbContext : DbContext
             .WithMany()
             .HasForeignKey(a => a.FuncionarioId)
             .OnDelete(DeleteBehavior.SetNull);
+
+        // Painel (agenda do dia), horários disponíveis (dia + profissional) e solicitações pendentes.
+        modelBuilder.Entity<Agendamentos>()
+            .HasIndex(a => new { a.DataAgendamento, a.FuncionarioId });
+
+        modelBuilder.Entity<Agendamentos>()
+            .HasIndex(a => a.StatusAgendamento);
 
         modelBuilder.Entity<FolgasFeriados>()
             .HasOne(x => x.Parametros)
