@@ -188,6 +188,17 @@ public class UsuariosService : IUsuariosService
         return fotoPerfil;
     }
 
+    public string? ObterFotoPerfil(int usuarioId)
+    {
+        var usuario = _usuarioRepository
+                          .Query(x => x.Id == usuarioId)
+                          .Select(x => new { x.FotoPerfil })
+                          .FirstOrDefault()
+                      ?? throw new RegraNegocioException("Usuário não encontrado.");
+
+        return usuario.FotoPerfil;
+    }
+
     private void ValidarDadosUnicos(string nome, string telefone, int? idParaIgnorar)
     {
         var idIgnorar = idParaIgnorar ?? 0;

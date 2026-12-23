@@ -40,8 +40,13 @@ public class Startup
 
         services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 
-        // LogErroActionFilter: guarda os parâmetros da action para o log de erros e trata exceção sem catch.
-        services.AddControllers(options => options.Filters.Add<LogErroActionFilter>())
+        // LogErroActionFilter: parâmetros da action para o log de erros + tratamento da exceção (ErroApi).
+        // RenovarTokenFilter: sessão deslizante (token renovado em toda resposta autenticada, até o teto de 12h).
+        services.AddControllers(options =>
+            {
+                options.Filters.Add<LogErroActionFilter>();
+                options.Filters.Add<RenovarTokenFilter>();
+            })
             .AddJsonOptions(x => x.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
             .ConfigureApiBehaviorOptions(options =>
             {
@@ -138,6 +143,7 @@ public class Startup
             Issuer = secao["Issuer"] ?? "BarberShop.Api",
             Audience = secao["Audience"] ?? "BarberShop.Web",
             ValidFor = TimeSpan.FromMinutes(int.TryParse(secao["ExpirationMinutes"], out var minutos) && minutos > 0 ? minutos : 480),
+            SessaoMaxima = TimeSpan.FromHours(int.TryParse(secao["SessaoMaximaHoras"], out var horas) && horas > 0 ? horas : 12),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)), SecurityAlgorithms.HmacSha256)
         };
 
@@ -146,6 +152,7 @@ public class Startup
             options.Issuer = jwtOptions.Issuer;
             options.Audience = jwtOptions.Audience;
             options.ValidFor = jwtOptions.ValidFor;
+            options.SessaoMaxima = jwtOptions.SessaoMaxima;
             options.SigningCredentials = jwtOptions.SigningCredentials;
         });
 

@@ -4,6 +4,13 @@ let datasFolga = [];
 let dashboardChart = null;
 let ultimosDadosDashboard = { categorias: [], valores: [] };
 const operacoesAgendamentoEmAndamento = new Set();
+const sequenciaPainel = criarSequenciaBuscas();
+// usuarioId -> Promise com a foto (base64 ou ''): cada foto é baixada uma vez por visita ao painel.
+const fotosClientes = new Map();
+let atualizacaoAutomaticaEmAndamento = false;
+let funcionariosAdmin = [];
+let modalAgenda = null;
+const sequenciaPreviaAgenda = criarSequenciaBuscas();
 
 $(document).ready(async function () {
     applyPhoneMask('#manualTelefoneCliente');
@@ -46,6 +53,8 @@ $(document).ready(async function () {
     $('#btnAdicionarFolga').on('click', function () {
         adicionarFolga();
     });
+
+    configurarModalAgenda();
 
     $('#parametrosForm').on('submit', async function (event) {
         event.preventDefault();
@@ -163,10 +172,16 @@ function exibirLogin() {
 function iniciarAutoRefreshAdmin() {
     pararAutoRefreshAdmin();
     adminAutoRefreshId = window.setInterval(async function () {
-        if ($('#adminPainel').hasClass('d-none') || document.hidden) {
+        // Conexão lenta: não empilha uma atualização em cima da outra.
+        if ($('#adminPainel').hasClass('d-none') || document.hidden || atualizacaoAutomaticaEmAndamento) {
             return;
         }
-        await carregarPainel(true);
+        atualizacaoAutomaticaEmAndamento = true;
+        try {
+            await carregarPainel(true);
+        } finally {
+            atualizacaoAutomaticaEmAndamento = false;
+        }
     }, 15000);
 }
 
@@ -354,20 +369,22 @@ async function cadastrarFuncionario() {
 async function carregarFuncionariosAdmin(silencioso = false) {
     const body = $('#adminFuncionariosBody');
     if (!silencioso) {
-        body.html('<tr><td colspan="3" class="text-muted">Carregando...</td></tr>');
+        body.html('<tr><td colspan="4" class="text-muted">Carregando...</td></tr>');
     }
 
     try {
         const funcionarios = await Funcionarios_Listar();
+        funcionariosAdmin = funcionarios || [];
 
         if (!funcionarios || funcionarios.length === 0) {
-            body.html('<tr><td colspan="3" class="text-muted">Nenhum funcionário cadastrado.</td></tr>');
+            body.html('<tr><td colspan="4" class="text-muted">Nenhum funcionário cadastrado.</td></tr>');
             return;
         }
 
         body.empty();
         funcionarios.forEach(function (item) {
-            const { id, nome, numeroTelefone, ativo, fotoPerfil } = item;
+            const { id, nome, numeroTelefone, ativo, fotoPerfil, agenda } = item;
+            const situacao = textoSituacaoAgenda(agenda);
 
             body.append(`
                 <tr>
@@ -378,6 +395,11 @@ async function carregarFuncionariosAdmin(silencioso = false) {
                         </div>
                     </td>
                     <td>${escapeHtml(formatPhoneBr(numeroTelefone) || numeroTelefone || '-')}</td>
+                    <td class="agenda-celula">
+                        <div class="small">${escapeHtml(agenda?.descricao || 'Sempre aberta')}</div>
+                        ${situacao ? `<div class="small text-muted">${escapeHtml(situacao)}</div>` : ''}
+                        <button type="button" class="btn btn-sm btn-outline-theme mt-1" data-agenda-funcionario-id="${id}">Configurar</button>
+                    </td>
                     <td>
                         <button type="button"
                                 class="btn btn-sm ${ativo ? 'btn-success' : 'btn-outline-theme'}"
@@ -388,6 +410,10 @@ async function carregarFuncionariosAdmin(silencioso = false) {
                     </td>
                 </tr>
             `);
+        });
+
+        $('[data-agenda-funcionario-id]').off('click').on('click', function () {
+            abrirConfiguracaoAgenda(Number($(this).data('agenda-funcionario-id')));
         });
 
         $('[data-funcionario-status-id]').off('click').on('click', async function () {
@@ -522,33 +548,49 @@ async function carregarAgendamentosEInsights(silencioso = false) {
         agendaBody.html('<tr><td colspan="7" class="text-muted">Carregando...</td></tr>');
     }
 
+    const busca = sequenciaPainel.proxima();
     try {
-        const agendamentos = await Agendamentos_Listar();
+        const painel = await Agendamentos_ObterPainel(dataSelecionada);
+        if (!sequenciaPainel.ehUltima(busca)) {
+            return;
+        }
 
-        const pendentes = (agendamentos || [])
-            .filter(item => Number(item.statusAgendamento) === 1)
-            .sort(function (a, b) {
-                const dataA = String(a.dataAgendamento || '').slice(0, 10);
-                const dataB = String(b.dataAgendamento || '').slice(0, 10);
-                const cmpData = dataA.localeCompare(dataB);
-                return cmpData !== 0
-                    ? cmpData
-                    : formatTimeValue(a.horarioAgendamento).localeCompare(formatTimeValue(b.horarioAgendamento));
-            });
-
-        const agendaDoDia = (agendamentos || [])
-            .filter(item => String(item.dataAgendamento || '').slice(0, 10) === dataSelecionada
-                && Number(item.statusAgendamento) !== 1)
-            .sort((a, b) => formatTimeValue(a.horarioAgendamento).localeCompare(formatTimeValue(b.horarioAgendamento)));
+        const pendentes = painel?.pendentes || [];
+        const agendaDoDia = painel?.agendaDoDia || [];
 
         atualizarInsightsAgendamentos(pendentes, agendaDoDia);
         renderizarSolicitacoesPendentes(solicitacoesBody, pendentes);
         renderizarAgendaDoDia(agendaBody, agendaDoDia);
+        carregarFotosClientes([...pendentes, ...agendaDoDia]);
     } catch (erro) {
+        if (!sequenciaPainel.ehUltima(busca)) return;
         if (await tratarSessaoExpiradaSeNecessario(erro)) return;
         solicitacoesBody.html('<tr><td colspan="7" class="text-danger">Erro ao carregar solicitações pendentes.</td></tr>');
         agendaBody.html('<tr><td colspan="7" class="text-danger">Erro ao carregar agendamentos.</td></tr>');
     }
+}
+
+// Avatar do cliente: placeholder na hora; a foto entra quando chegar (do cache, nas atualizações seguintes).
+function htmlAvatarCliente(item) {
+    return `<span data-foto-usuario="${item.clienteTemFoto ? Number(item.clienteUsuarioId) : ''}">${renderAvatarHtml(null, item.clienteNome, 30)}</span>`;
+}
+
+function carregarFotosClientes(itens) {
+    const ids = [...new Set(itens.filter(x => x.clienteTemFoto && x.clienteUsuarioId).map(x => Number(x.clienteUsuarioId)))];
+
+    ids.forEach(function (usuarioId) {
+        if (!fotosClientes.has(usuarioId)) {
+            fotosClientes.set(usuarioId, Usuarios_ObterFotoPerfil(usuarioId).catch(() => ''));
+        }
+
+        fotosClientes.get(usuarioId).then(function (foto) {
+            if (!foto) return;
+            $(`[data-foto-usuario="${usuarioId}"]`).each(function () {
+                const nome = $(this).closest('tr').find('[data-nome-cliente]').text();
+                $(this).html(renderAvatarHtml(foto, nome, 30));
+            });
+        });
+    });
 }
 
 function atualizarInsightsAgendamentos(pendentes, agendamentosDia) {
@@ -575,7 +617,7 @@ function renderizarSolicitacoesPendentes(body, pendentes) {
 
     body.empty();
     pendentes.forEach(function (item) {
-        const { id, dataAgendamento, horarioAgendamento, observacao, clientes = {}, servicos = {}, funcionario } = item;
+        const { id, dataAgendamento, horarioAgendamento, observacao, clienteNome, clienteTelefone, servicoNome, funcionarioNome } = item;
         const obsHtml = observacao ? `<div class="small text-muted">${escapeHtml(observacao)}</div>` : '';
 
         body.append(`
@@ -584,16 +626,16 @@ function renderizarSolicitacoesPendentes(body, pendentes) {
                 <td class="text-nowrap">${formatTimeValue(horarioAgendamento)}</td>
                 <td>
                     <div class="d-flex align-items-center gap-2">
-                        ${renderAvatarHtml(clientes.fotoPerfil, clientes.nome, 30)}
+                        ${htmlAvatarCliente(item)}
                         <div>
-                            <div>${escapeHtml(clientes.nome || '-')}</div>
+                            <div data-nome-cliente>${escapeHtml(clienteNome || '-')}</div>
                             ${obsHtml}
                         </div>
                     </div>
                 </td>
-                <td class="text-nowrap">${escapeHtml(formatPhoneBr(clientes.numeroTelefone) || clientes.numeroTelefone || '-')}</td>
-                <td>${escapeHtml(servicos.nome || '-')}</td>
-                <td>${escapeHtml(funcionario?.nome || '-')}</td>
+                <td class="text-nowrap">${escapeHtml(formatPhoneBr(clienteTelefone) || clienteTelefone || '-')}</td>
+                <td>${escapeHtml(servicoNome || '-')}</td>
+                <td>${escapeHtml(funcionarioNome || '-')}</td>
                 <td>
                     <div class="d-flex gap-1 flex-wrap">
                         <button type="button" class="btn btn-sm btn-success" data-aprovar-solicitacao-id="${id}">
@@ -627,7 +669,7 @@ function renderizarAgendaDoDia(body, filtrados) {
 
     body.empty();
     filtrados.forEach(function (item) {
-        const { id, horarioAgendamento, statusAgendamento, observacao, clientes = {}, servicos: svc = {}, funcionario } = item;
+        const { id, horarioAgendamento, statusAgendamento, observacao, clienteNome, clienteTelefone, servicoNome, funcionarioNome } = item;
         const cancelado = Number(statusAgendamento) === 3;
         const obsHtml = observacao ? `<div class="small text-muted">${escapeHtml(observacao)}</div>` : '';
 
@@ -636,16 +678,16 @@ function renderizarAgendaDoDia(body, filtrados) {
                 <td class="text-nowrap">${formatTimeValue(horarioAgendamento)}</td>
                 <td>
                     <div class="d-flex align-items-center gap-2">
-                        ${renderAvatarHtml(clientes.fotoPerfil, clientes.nome, 30)}
+                        ${htmlAvatarCliente(item)}
                         <div>
-                            <div>${escapeHtml(clientes.nome || '-')}</div>
+                            <div data-nome-cliente>${escapeHtml(clienteNome || '-')}</div>
                             ${obsHtml}
                         </div>
                     </div>
                 </td>
-                <td class="text-nowrap">${escapeHtml(formatPhoneBr(clientes.numeroTelefone) || clientes.numeroTelefone || '-')}</td>
-                <td>${escapeHtml(svc.nome || '-')}</td>
-                <td>${escapeHtml(funcionario?.nome || '-')}</td>
+                <td class="text-nowrap">${escapeHtml(formatPhoneBr(clienteTelefone) || clienteTelefone || '-')}</td>
+                <td>${escapeHtml(servicoNome || '-')}</td>
+                <td>${escapeHtml(funcionarioNome || '-')}</td>
                 <td>${renderStatusBadge(statusAgendamento)}</td>
                 <td>
                     ${cancelado
@@ -930,4 +972,87 @@ function renderStatusBadge(status) {
     if (num === 2) return '<span class="status-badge status-badge--aprovado">Aprovado</span>';
     if (num === 3) return '<span class="status-badge status-badge--cancelado">Cancelado</span>';
     return '<span class="status-badge">Desconhecido</span>';
+}
+
+/* ===== Abertura da agenda por profissional ===== */
+
+function configurarModalAgenda() {
+    const elemento = document.getElementById('modalAgenda');
+    if (!elemento || !window.bootstrap) return;
+
+    modalAgenda = new bootstrap.Modal(elemento);
+    $('#agendaModo, #agendaDiaAbertura, #agendaHoraAbertura, #agendaUltimoDia, #agendaDiasJanela')
+        .on('change input', atualizarFormularioAgenda);
+    $('#formAgenda').on('submit', async function (event) {
+        event.preventDefault();
+        await salvarConfiguracaoAgenda();
+    });
+}
+
+function abrirConfiguracaoAgenda(funcionarioId) {
+    const funcionario = funcionariosAdmin.find(x => Number(x.id) === funcionarioId);
+    if (!funcionario || !modalAgenda) return;
+
+    $('#agendaFuncionarioId').val(funcionario.id);
+    $('#agendaNomeFuncionario').text(funcionario.nome);
+    $('#agendaModo').val(String(funcionario.agendaModo ?? 0));
+    $('#agendaDiaAbertura').val(String(funcionario.agendaDiaAbertura ?? 0));
+    $('#agendaHoraAbertura').val(formatTimeValue(funcionario.agendaHoraAbertura) !== '--:--' ? formatTimeValue(funcionario.agendaHoraAbertura) : '08:00');
+    $('#agendaUltimoDia').val(String(funcionario.agendaUltimoDia ?? 6));
+    $('#agendaDiasJanela').val(funcionario.agendaDiasJanela ?? 14);
+
+    atualizarFormularioAgenda();
+    modalAgenda.show();
+}
+
+function payloadAgenda() {
+    const hora = $('#agendaHoraAbertura').val();
+    return {
+        funcionarioId: Number($('#agendaFuncionarioId').val()),
+        modo: Number($('#agendaModo').val()),
+        diaAbertura: Number($('#agendaDiaAbertura').val()),
+        horaAbertura: hora ? `${hora}:00` : null,
+        ultimoDia: Number($('#agendaUltimoDia').val()),
+        diasJanela: Number($('#agendaDiasJanela').val()) || null
+    };
+}
+
+// Mostra só os campos do modo escolhido e a prévia calculada pela API (mesma regra que vale no /agendar).
+async function atualizarFormularioAgenda() {
+    const modo = Number($('#agendaModo').val());
+    $('#agendaCamposSemanal').toggleClass('d-none', modo !== 1);
+    $('#agendaCamposJanela').toggleClass('d-none', modo !== 2);
+
+    const $previa = $('#agendaPrevia');
+    if (modo === 0) {
+        $previa.text('Os clientes podem agendar em qualquer data futura.');
+        return;
+    }
+
+    const consulta = sequenciaPreviaAgenda.proxima();
+    try {
+        const situacao = await Funcionarios_SimularAgenda(payloadAgenda());
+        if (!sequenciaPreviaAgenda.ehUltima(consulta)) return;
+        $previa.text(`Com essa regra, agora: ${textoSituacaoAgenda(situacao).replace(/^A agenda /, 'a agenda ')}`);
+    } catch (erro) {
+        if (!sequenciaPreviaAgenda.ehUltima(consulta)) return;
+        $previa.text(extrairMensagemErro(erro, 'Confira os campos da agenda.'));
+    }
+}
+
+async function salvarConfiguracaoAgenda() {
+    const $btn = $('#btnSalvarAgenda');
+    $btn.prop('disabled', true).text('Salvando...');
+
+    try {
+        const resposta = await Funcionarios_ConfigurarAgenda(payloadAgenda());
+        modalAgenda.hide();
+        await Promise.all([carregarFuncionariosAdmin(true), carregarFuncionariosParaManual()]);
+        await alertaRetorno(resposta, 'Agenda do profissional atualizada.');
+    } catch (erro) {
+        if (await tratarSessaoExpiradaSeNecessario(erro)) return;
+        await alertaRetornoErro(erro, 'Não foi possível salvar a agenda.');
+    } finally {
+        $btn.prop('disabled', false).text('Salvar agenda');
+    }
 }

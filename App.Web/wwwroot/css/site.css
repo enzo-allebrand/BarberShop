@@ -703,6 +703,166 @@ textarea::placeholder {
     font-weight: 600;
 }
 
+/* ===== Resumo da solicitação e tela de sucesso (/agendar) ===== */
+.resumo-agendamento {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--panel-elevated);
+    padding: 1rem 1.1rem;
+}
+
+.resumo-agendamento__cabecalho {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.6rem;
+}
+
+.resumo-agendamento__titulo {
+    font-size: 1.05rem;
+    margin: 0;
+}
+
+.resumo-agendamento__progresso {
+    color: var(--muted);
+    font-size: 0.82rem;
+    white-space: nowrap;
+}
+
+.resumo-lista {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem 1.25rem;
+    margin: 0;
+    text-align: left;
+}
+
+.resumo-lista__item {
+    min-width: 0;
+}
+
+.resumo-lista__item dt {
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.resumo-lista__item dd {
+    margin: 0;
+    color: var(--text);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.resumo-lista__item dd::first-letter {
+    text-transform: uppercase;
+}
+
+.resumo-lista__item--destaque dd {
+    color: var(--brand-gold);
+}
+
+.resumo-lista--confirmacao {
+    grid-template-columns: minmax(0, 1fr);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.85rem 1rem;
+    background: var(--panel-elevated);
+}
+
+.resumo-confirmacao__aviso {
+    margin: 0.85rem 0 0;
+    font-size: 0.88rem;
+}
+
+.agendamento-sucesso {
+    max-width: 640px;
+    margin: 0 auto;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.agendamento-sucesso:focus {
+    outline: none;
+}
+
+.agendamento-sucesso h2 {
+    margin: 0;
+}
+
+.agendamento-sucesso__icone {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--success-soft);
+    border: 1px solid var(--success-border);
+    color: var(--success);
+}
+
+.agendamento-sucesso__protocolo {
+    margin: 0;
+    color: var(--muted);
+}
+
+.agendamento-sucesso__texto {
+    margin: 0;
+    color: var(--muted);
+    max-width: 46ch;
+}
+
+.resumo-lista--sucesso {
+    width: 100%;
+    border-top: 1px solid var(--border);
+    padding-top: 0.9rem;
+}
+
+.agendamento-sucesso__acoes {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.6rem;
+    margin-top: 0.4rem;
+}
+
+@media (max-width: 576px) {
+    .resumo-lista {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .agendamento-sucesso__acoes {
+        flex-direction: column;
+        width: 100%;
+    }
+}
+
+/* ===== Abertura da agenda (aviso no /agendar e prévia no painel) ===== */
+.aviso-agenda,
+.agenda-previa {
+    margin: 0 0 0.85rem;
+    padding: 0.6rem 0.8rem;
+    border-radius: 10px;
+    border: 1px solid var(--warning-border);
+    background: var(--warning-soft);
+    color: var(--text);
+    font-size: 0.88rem;
+}
+
+.agenda-previa {
+    margin: 0;
+}
+
+.agenda-celula {
+    min-width: 200px;
+}
+
 /* ===== Flatpickr Theme Integration (Dark & Light + Mobile) ===== */
 .calendar-inline {
     display: flex;
@@ -962,7 +1122,8 @@ span.flatpickr-weekday {
     position: relative;
 }
 
-.cropper-modal-content {
+.cropper-modal-content,
+.painel-modal-content {
     background: var(--panel);
     color: var(--text);
     border: 1px solid var(--border);
@@ -970,7 +1131,9 @@ span.flatpickr-weekday {
 }
 
 .cropper-modal-content .modal-header,
-.cropper-modal-content .modal-footer {
+.cropper-modal-content .modal-footer,
+.painel-modal-content .modal-header,
+.painel-modal-content .modal-footer {
     border-color: var(--border);
 }
 

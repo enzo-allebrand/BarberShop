@@ -47,6 +47,46 @@ public class FuncionariosServiceTests
     }
 
     [Fact]
+    public void ConfigurarAgenda_GravaARegraNormalizadaEAuditaAntesEDepois()
+    {
+        var funcionario = new Funcionarios { Id = 5, UsuarioId = 50, Ativo = true, Usuario = new Usuarios { Nome = "Marcos" } };
+        _funcionarios.Add(funcionario);
+        _funcionarioRepo.FindById(5).Returns(funcionario);
+
+        _service.ConfigurarAgenda(new ConfigurarAgendaRequestDTO
+        {
+            FuncionarioId = 5,
+            Modo = (int)ModoAberturaAgendaEnum.Semanal,
+            DiaAbertura = (int)DayOfWeek.Sunday,
+            HoraAbertura = new TimeSpan(8, 0, 30),
+            UltimoDia = (int)DayOfWeek.Saturday,
+            DiasJanela = 30
+        }, _admin, MockHelper.IpTeste);
+
+        Assert.Equal(ModoAberturaAgendaEnum.Semanal, funcionario.AgendaModo);
+        Assert.Equal(DayOfWeek.Sunday, funcionario.AgendaDiaAbertura);
+        Assert.Equal(TimeSpan.FromHours(8), funcionario.AgendaHoraAbertura);
+        Assert.Equal(DayOfWeek.Saturday, funcionario.AgendaUltimoDia);
+        Assert.Null(funcionario.AgendaDiasJanela);
+        _funcionarioRepo.Received(1).Update(funcionario);
+        _logService.Received(1).InsereLog(_admin, Arg.Is<string>(s => s.Contains("abertura da agenda")), MockHelper.IpTeste,
+            50, Arg.Is<string?>(s => s!.Contains("Sempre aberta")), Arg.Is<string?>(s => s!.Contains("domingo")));
+
+        var listado = _service.Listar().Single();
+        Assert.Equal("Abre domingo às 08:00, liberando até sábado", listado.Agenda.Descricao);
+        Assert.NotNull(listado.Agenda.AbertaAte);
+        Assert.NotNull(listado.Agenda.ProximaAbertura);
+    }
+
+    [Fact]
+    public void ConfigurarAgenda_FuncionarioInexistenteNaoGrava()
+    {
+        Assert.Throws<RegraNegocioException>(() => _service.ConfigurarAgenda(
+            new ConfigurarAgendaRequestDTO { FuncionarioId = 77, Modo = 0 }, _admin, MockHelper.IpTeste));
+        _funcionarioRepo.DidNotReceive().Update(Arg.Any<Funcionarios>());
+    }
+
+    [Fact]
     public void Cadastrar_DeveCriarUsuarioAdminEFuncionarioAtomicamentoEmTransacao()
     {
         _usuariosService.CadastrarComoAdmin("Diego", "55999990000", "senha123").Returns(42);

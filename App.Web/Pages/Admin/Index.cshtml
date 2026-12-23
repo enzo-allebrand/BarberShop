@@ -281,11 +281,12 @@
                                     <tr>
                                         <th>Nome</th>
                                         <th>Telefone</th>
+                                        <th>Agenda</th>
                                         <th>Status</th>
                                     </tr>
                                     </thead>
                                     <tbody id="adminFuncionariosBody">
-                                    <tr><td colspan="3" class="text-muted">Carregando...</td></tr>
+                                    <tr><td colspan="4" class="text-muted">Carregando...</td></tr>
                                     </tbody>
                                 </table>
                             </div>
@@ -346,6 +347,73 @@
         </div>
     </div>
 </section>
+
+<div class="modal fade" id="modalAgenda" tabindex="-1" aria-labelledby="modalAgendaTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content painel-modal-content" id="formAgenda" novalidate>
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalAgendaTitulo">Agenda de <span id="agendaNomeFuncionario"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body d-grid gap-3">
+                <input type="hidden" id="agendaFuncionarioId" />
+                <div>
+                    <label class="form-label" for="agendaModo">Quando os clientes podem agendar</label>
+                    <select id="agendaModo" class="form-select">
+                        <option value="0">Sempre aberta (sem limite de data)</option>
+                        <option value="1">Abre toda semana em um dia e horário</option>
+                        <option value="2">Sempre os próximos dias</option>
+                    </select>
+                </div>
+
+                <div id="agendaCamposSemanal" class="row g-2">
+                    <div class="col-12 col-sm-6">
+                        <label class="form-label" for="agendaDiaAbertura">Abre no(a)</label>
+                        <select id="agendaDiaAbertura" class="form-select">
+                                <option value="0">Domingo</option>
+                                <option value="1">Segunda-feira</option>
+                                <option value="2">Terça-feira</option>
+                                <option value="3">Quarta-feira</option>
+                                <option value="4">Quinta-feira</option>
+                                <option value="5">Sexta-feira</option>
+                                <option value="6">Sábado</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-sm-6">
+                        <label class="form-label" for="agendaHoraAbertura">Às</label>
+                        <input id="agendaHoraAbertura" type="time" class="form-control" value="08:00" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label" for="agendaUltimoDia">Liberando horários até o(a)</label>
+                        <select id="agendaUltimoDia" class="form-select">
+                                <option value="0">Domingo</option>
+                                <option value="1">Segunda-feira</option>
+                                <option value="2">Terça-feira</option>
+                                <option value="3">Quarta-feira</option>
+                                <option value="4">Quinta-feira</option>
+                                <option value="5">Sexta-feira</option>
+                                <option value="6">Sábado</option>
+                        </select>
+                        <small class="text-muted">Datas depois desse dia só ficam disponíveis na próxima abertura.</small>
+                    </div>
+                </div>
+
+                <div id="agendaCamposJanela">
+                    <label class="form-label" for="agendaDiasJanela">Quantos dias à frente</label>
+                    <input id="agendaDiasJanela" type="number" class="form-control" min="1" max="180" value="14" />
+                    <small class="text-muted">Ex.: 14 = os clientes agendam de hoje até daqui a 14 dias.</small>
+                </div>
+
+                <div class="agenda-previa" id="agendaPrevia" aria-live="polite"></div>
+                <p class="small text-muted mb-0">O painel continua podendo agendar em qualquer data (agendamento manual).</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-theme" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary" id="btnSalvarAgenda">Salvar agenda</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 @section Scripts
 {

@@ -204,6 +204,45 @@ function renderAvatarHtml(fotoPerfil, nome, tamanhoPx = 36, extraClass = '') {
     `;
 }
 
+/* ===== Abertura da agenda do profissional ===== */
+
+// "2026-12-26T00:00:00" -> "sábado, 26/12" ; com hora: "domingo, 27/12 às 08:00"
+function formatarDiaAgenda(iso, comHora = false) {
+    if (!iso) return '';
+    const data = new Date(String(iso).length <= 10 ? `${iso}T00:00:00` : iso);
+    if (Number.isNaN(data.getTime())) return '';
+    const dia = data.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+    return comHora ? `${dia} às ${data.toTimeString().slice(0, 5)}` : dia;
+}
+
+// Situação da agenda (SituacaoAgendaDTO) em uma frase para o cliente/admin; '' quando sempre aberta.
+function textoSituacaoAgenda(agenda, nomeProfissional) {
+    if (!agenda || !agenda.abertaAte) return '';
+
+    const hoje = formatDateIso(new Date());
+    const ate = String(agenda.abertaAte).slice(0, 10);
+    const quem = nomeProfissional ? `A agenda de ${nomeProfissional}` : 'A agenda';
+    const situacao = ate >= hoje
+        ? `${quem} está aberta até ${formatarDiaAgenda(ate)}.`
+        : `${quem} ainda não foi aberta.`;
+
+    return agenda.proximaAbertura
+        ? `${situacao} Os próximos horários abrem ${formatarDiaAgenda(agenda.proximaAbertura, true)}.`
+        : situacao;
+}
+
+/* ===== Buscas seguidas ===== */
+
+// Filtro trocado antes da busca anterior voltar: as respostas podem chegar fora de ordem e a mais antiga
+// sobrescreveria a tela. Uso: const busca = sequencia.proxima(); ...await...; if (!sequencia.ehUltima(busca)) return;
+function criarSequenciaBuscas() {
+    let ultima = 0;
+    return {
+        proxima: () => ++ultima,
+        ehUltima: numero => numero === ultima
+    };
+}
+
 /* ===== SweetAlert2 Helpers ===== */
 function _swalBase(opcoes) {
     if (!window.Swal) {
@@ -339,9 +378,15 @@ function atualizarTextoTemaSidebar(tema) {
 }
 
 /* ===== Sessão do Usuário ===== */
+// Dados de exibição do usuário (nome, foto, isAdmin) no localStorage, como o token no cookie: valem em todas
+// as abas. Quem autoriza é a API pelo token; isAdmin aqui só decide o que mostrar.
+const CHAVE_USUARIO_LOGADO = 'usuario-logado';
+
 function getUsuarioLogado() {
     try {
-        const usuario = JSON.parse(sessionStorage.getItem('usuario-logado') || 'null');
+        const usuario = JSON.parse(localStorage.getItem(CHAVE_USUARIO_LOGADO)
+            || sessionStorage.getItem(CHAVE_USUARIO_LOGADO)
+            || 'null');
         if (!usuario || !getAuthToken()) {
             return null;
         }
@@ -357,7 +402,10 @@ function salvarSessaoUsuario(usuario) {
     }
 
     // O token não fica aqui: vem em RetornoApi.token e é salvo pelo requester.js (salvarAuthToken).
-    sessionStorage.setItem('usuario-logado', JSON.stringify(usuario));
+    try {
+        localStorage.setItem(CHAVE_USUARIO_LOGADO, JSON.stringify(usuario));
+        sessionStorage.removeItem(CHAVE_USUARIO_LOGADO);
+    } catch { /* ignora */ }
 }
 
 function isUsuarioAdmin(usuario) {
@@ -365,9 +413,19 @@ function isUsuarioAdmin(usuario) {
 }
 
 function limparSessaoUsuario() {
-    sessionStorage.removeItem('usuario-logado');
+    try {
+        localStorage.removeItem(CHAVE_USUARIO_LOGADO);
+        sessionStorage.removeItem(CHAVE_USUARIO_LOGADO);
+    } catch { /* ignora */ }
     limparAuthToken();
 }
+
+// Login ou saída em outra aba: atualiza o cabeçalho desta também.
+window.addEventListener('storage', function (evento) {
+    if (evento.key === CHAVE_USUARIO_LOGADO) {
+        window.dispatchEvent(new Event('auth-changed'));
+    }
+});
 
 function atualizarEstadoAuthLayout() {
     const usuario = getUsuarioLogado();

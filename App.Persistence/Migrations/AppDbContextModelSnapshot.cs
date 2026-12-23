@@ -65,6 +65,10 @@ namespace App.Persistence.Migrations
 
                     b.HasIndex("ServicosId");
 
+                    b.HasIndex("StatusAgendamento");
+
+                    b.HasIndex("DataAgendamento", "FuncionarioId");
+
                     b.ToTable("Agendamentos");
                 });
 
@@ -129,6 +133,21 @@ namespace App.Persistence.Migrations
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AgendaDiaAbertura")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AgendaDiasJanela")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeSpan?>("AgendaHoraAbertura")
+                        .HasColumnType("interval");
+
+                    b.Property<int>("AgendaModo")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AgendaUltimoDia")
+                        .HasColumnType("integer");
 
                     b.Property<bool>("Ativo")
                         .HasColumnType("boolean");

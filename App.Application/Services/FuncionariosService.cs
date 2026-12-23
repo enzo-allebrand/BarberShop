@@ -1,10 +1,10 @@
+using App.Common;
 using App.Domain.DTO;
 using App.Domain.DTO.Auth;
 using App.Domain.Entities;
 using App.Domain.Exceptions;
 using App.Domain.Interfaces.Application;
 using App.Domain.Interfaces.Repositories;
-using Microsoft.EntityFrameworkCore;
 
 namespace App.Application.Services;
 
@@ -28,33 +28,90 @@ public class FuncionariosService : IFuncionariosService
     }
 
     public IEnumerable<FuncionarioResponseDTO> Listar()
-        => _funcionarioRepository
+    {
+        var agora = DateTime.Now;
+
+        return _funcionarioRepository
             .Query(x => true)
-            .Include(f => f.Usuario)
             .OrderBy(f => f.Usuario.Nome)
+            .Select(f => new
+            {
+                f.Id,
+                f.UsuarioId,
+                f.Usuario.Nome,
+                f.Usuario.NumeroTelefone,
+                f.Usuario.FotoPerfil,
+                f.Ativo,
+                Agenda = new AberturaAgenda.Configuracao(f.AgendaModo, f.AgendaDiaAbertura, f.AgendaHoraAbertura, f.AgendaUltimoDia, f.AgendaDiasJanela)
+            })
+            .AsEnumerable()
             .Select(f => new FuncionarioResponseDTO
             {
                 Id = f.Id,
                 UsuarioId = f.UsuarioId,
-                Nome = f.Usuario.Nome,
-                NumeroTelefone = f.Usuario.NumeroTelefone,
-                FotoPerfil = f.Usuario.FotoPerfil,
-                Ativo = f.Ativo
+                Nome = f.Nome,
+                NumeroTelefone = f.NumeroTelefone,
+                FotoPerfil = f.FotoPerfil,
+                Ativo = f.Ativo,
+                AgendaModo = (int)f.Agenda.Modo,
+                AgendaDiaAbertura = (int?)f.Agenda.DiaAbertura,
+                AgendaHoraAbertura = f.Agenda.HoraAbertura,
+                AgendaUltimoDia = (int?)f.Agenda.UltimoDia,
+                AgendaDiasJanela = f.Agenda.DiasJanela,
+                Agenda = AberturaAgenda.Situacao(f.Agenda, agora)
             })
             .ToList();
+    }
 
     public IEnumerable<FuncionarioPublicoResponseDTO> ListarAtivos()
-        => _funcionarioRepository
+    {
+        var agora = DateTime.Now;
+
+        return _funcionarioRepository
             .Query(x => x.Ativo)
-            .Include(f => f.Usuario)
             .OrderBy(f => f.Usuario.Nome)
+            .Select(f => new
+            {
+                f.Id,
+                f.Usuario.Nome,
+                f.Usuario.FotoPerfil,
+                Agenda = new AberturaAgenda.Configuracao(f.AgendaModo, f.AgendaDiaAbertura, f.AgendaHoraAbertura, f.AgendaUltimoDia, f.AgendaDiasJanela)
+            })
+            .AsEnumerable()
             .Select(f => new FuncionarioPublicoResponseDTO
             {
                 Id = f.Id,
-                Nome = f.Usuario.Nome,
-                FotoPerfil = f.Usuario.FotoPerfil
+                Nome = f.Nome,
+                FotoPerfil = f.FotoPerfil,
+                Agenda = AberturaAgenda.Situacao(f.Agenda, agora)
             })
             .ToList();
+    }
+
+    public void ConfigurarAgenda(ConfigurarAgendaRequestDTO request, AuthData auth, string? ip)
+    {
+        var configuracao = AberturaAgenda.Validar(request);
+        var funcionario = _funcionarioRepository.FindById(request.FuncionarioId)
+                          ?? throw new RegraNegocioException("Funcionário não encontrado.");
+
+        var antes = AberturaAgenda.Descrever(AberturaAgenda.De(funcionario));
+
+        funcionario.AgendaModo = configuracao.Modo;
+        funcionario.AgendaDiaAbertura = configuracao.DiaAbertura;
+        funcionario.AgendaHoraAbertura = configuracao.HoraAbertura;
+        funcionario.AgendaUltimoDia = configuracao.UltimoDia;
+        funcionario.AgendaDiasJanela = configuracao.DiasJanela;
+        _funcionarioRepository.Update(funcionario);
+
+        _logService.InsereLog(auth, $"Configurou a abertura da agenda do funcionário {funcionario.Id}.", ip,
+            usuarioAlvoId: funcionario.UsuarioId,
+            antes: JsonLog.Serializar(new { Agenda = antes }),
+            depois: JsonLog.Serializar(new { Agenda = AberturaAgenda.Descrever(configuracao) }));
+    }
+
+    // Prévia no formulário do painel: o que a regra libera agora, sem gravar.
+    public SituacaoAgendaDTO SimularAgenda(ConfigurarAgendaRequestDTO request)
+        => AberturaAgenda.Situacao(AberturaAgenda.Validar(request), DateTime.Now);
 
     public void Cadastrar(CadastrarFuncionarioRequestDTO request, AuthData auth, string? ip)
     {

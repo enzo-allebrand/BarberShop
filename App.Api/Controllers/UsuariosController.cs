@@ -53,6 +53,12 @@ public class UsuariosController : BarberShopControllerBase
         return Ok(RetornoApi.Sucesso(message: "Dados atualizados com sucesso!"));
     }
 
+    // Uma foto por requisição: o painel guarda em memória e não baixa de novo a cada atualização.
+    [HttpGet("FotoPerfil/{usuarioId:int}")]
+    [Authorize(Policy = nameof(TipoUsuario.Administrador))]
+    public ActionResult<RetornoApi> FotoPerfil(int usuarioId)
+        => Ok(RetornoApi.Sucesso(new FotoPerfilResponseDTO { Url = _service.ObterFotoPerfil(usuarioId) ?? string.Empty }));
+
     [HttpPost("UploadFotoPerfil")]
     [Authorize]
     [RequestSizeLimit(ImagemHelper.TamanhoMaximoBytes + 512 * 1024)]
